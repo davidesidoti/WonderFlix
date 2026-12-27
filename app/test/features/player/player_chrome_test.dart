@@ -479,23 +479,23 @@ void main() {
       async.elapse(PlayerChromeController.hideDelay);
       expect(chrome.controlsVisible, isFalse);
 
-      chrome.toggleControls();
+      chrome.toggleControls(wasVisible: false);
       expect(chrome.controlsVisible, isTrue);
       async.elapse(const Duration(milliseconds: 2900));
       expect(chrome.controlsVisible, isTrue);
-      chrome.toggleControls();
+      chrome.toggleControls(wasVisible: true);
       expect(chrome.controlsVisible, isFalse);
 
       chrome
-        ..toggleControls()
+        ..toggleControls(wasVisible: false)
         ..openPopup(PlayerPopup.tracks)
-        ..toggleControls();
+        ..toggleControls(wasVisible: true);
       expect(chrome.controlsVisible, isTrue, reason: 'riquadro aperto');
 
       chrome
         ..closePopup()
         ..setPlayback(playing: false, canShowPauseScreen: false)
-        ..toggleControls();
+        ..toggleControls(wasVisible: true);
       expect(chrome.controlsVisible, isTrue, reason: 'in pausa');
       chrome.dispose();
     });

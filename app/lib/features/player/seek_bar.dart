@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../app/motion.dart';
@@ -381,6 +382,9 @@ class _SeekBarState extends State<SeekBar> with TickerProviderStateMixin {
         child: MouseRegion(
           cursor: SystemMouseCursors.click,
           onHover: (event) {
+            // L'hover di un dito (Safari dopo un tocco) non ha un'uscita:
+            // l'anteprima resterebbe aperta.
+            if (event.kind == PointerDeviceKind.touch) return;
             _hoverX = event.localPosition.dx;
             _pointAt(event.localPosition.dx);
           },

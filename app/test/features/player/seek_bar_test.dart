@@ -234,6 +234,17 @@ void main() {
     expect(find.textContaining('· Inizio'), findsNothing);
   });
 
+  testWidgets("l'hover di un dito (Safari dopo un tocco) non lascia aperta "
+      "l'anteprima", (tester) async {
+    await pumpBar(tester, FakeVideoEngine(), chapters: chapters);
+    final position = at(tester, 0.5);
+    await tester.tapAt(position);
+    tester.binding.handlePointerEvent(PointerHoverEvent(
+        kind: PointerDeviceKind.touch, device: 99, position: position));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('· Arrakis'), findsNothing);
+  });
+
   testWidgets('anteprima: entrata e uscita nello stesso frame, poi sparisce',
       (tester) async {
     final engine = FakeVideoEngine();

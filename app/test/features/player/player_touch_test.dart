@@ -203,6 +203,55 @@ void main() {
     await unmount(tester);
   });
 
+  /// Safari su iPhone e iPad, dopo un tocco, manda anche un movimento "di
+  /// compatibilità": per Flutter è un hover, prima che il tocco singolo valga.
+  Future<void> tapLikeSafari(
+    WidgetTester tester,
+    Offset at,
+    PointerDeviceKind kind,
+  ) async {
+    await tester.tapAt(at);
+    tester.binding.handlePointerEvent(
+      PointerHoverEvent(kind: kind, device: 99, position: at),
+    );
+    await settleTap(tester);
+  }
+
+  for (final kind in [PointerDeviceKind.touch, PointerDeviceKind.mouse]) {
+    testWidgets('tocco: l\'hover (${kind.name}) che Safari manda dopo il tocco '
+        'non fa sparire i controlli appena comparsi', (tester) async {
+      await pumpPlayer(tester, touch: true);
+      await hideControls(tester);
+
+      await tapLikeSafari(tester, center, kind);
+      expect(controlsOpacity(tester), 1);
+      await tester.pump(const Duration(seconds: 2));
+      expect(controlsOpacity(tester), 1);
+
+      await tapLikeSafari(tester, center, kind);
+      expect(controlsOpacity(tester), 0, reason: 'il secondo li nasconde');
+      expect(engine.playing, isTrue);
+      await unmount(tester);
+    });
+  }
+
+  testWidgets('tocco: toccare un pulsante fa ripartire il conto dei controlli',
+      (tester) async {
+    await pumpPlayer(tester, touch: true);
+    await hideControls(tester);
+    await tester.tapAt(center);
+    await settleTap(tester);
+
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 2));
+      expect(controlsOpacity(tester), 1, reason: 'tocco $i');
+      await tester.tap(find.byTooltip('Avanti di 10 secondi'));
+      await tester.pump();
+    }
+    expect(controlsOpacity(tester), 1);
+    await unmount(tester);
+  });
+
   testWidgets('tocco: doppio tocco sulla metà destra va avanti di 10 s, '
       'sulla sinistra indietro di 10 s', (tester) async {
     await pumpPlayer(tester, touch: true);

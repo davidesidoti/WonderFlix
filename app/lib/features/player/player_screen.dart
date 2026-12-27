@@ -277,6 +277,9 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
 
   /// Doppio tocco (modo tocco) sulla metà sinistra: salto indietro.
   bool _doubleTapLeft = false;
+
+  /// I controlli si vedevano quando il puntatore si è posato.
+  bool _controlsAtDown = false;
   bool _leaving = false;
 
   /// Si passa all'episodio successivo: la finestra resta com'è.
@@ -1834,6 +1837,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         child: Listener(
           onPointerDown: (event) {
             if (event.buttons & kBackMouseButton != 0) _exit();
+            _controlsAtDown = _chrome.controlsVisible;
+            // Col dito non c'è `onHover`: ogni tocco, anche su un pulsante,
+            // fa ripartire il conto dei controlli visibili.
+            if (touch && _controlsAtDown) _chrome.pointerActivity();
           },
           // Col tasto premuto (trascinamento della barra) `onHover` non
           // scatta: i movimenti tengono vivi i controlli.
@@ -1848,7 +1855,14 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
             cursor: _chrome.controlsVisible || postPlay
                 ? MouseCursor.defer
                 : SystemMouseCursors.none,
-            onHover: (_) => _chrome.pointerActivity(),
+            // Dopo un tocco Safari su iPhone e iPad può mandare un movimento
+            // "di compatibilità", che arriva qui come hover di un dito: non
+            // è il mouse, e i controlli li decide il tocco.
+            onHover: (event) {
+              if (event.kind != PointerDeviceKind.touch) {
+                _chrome.pointerActivity();
+              }
+            },
             // Ogni strato ha una chiave: i figli dello `Stack` si abbinano
             // per posizione, e quando uno strato condizionale compare o
             // sparisce quelli sotto di lui (con il loro stato) verrebbero
@@ -1878,7 +1892,8 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                             if (touch) {
                               // Col dito il tocco mostra o nasconde i
                               // controlli: la pausa è nel pulsante.
-                              _chrome.toggleControls();
+                              _chrome.toggleControls(
+                                  wasVisible: _controlsAtDown);
                             } else {
                               unawaited(controller.togglePlay());
                             }

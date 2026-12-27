@@ -168,9 +168,11 @@ class PlayerChromeController extends ChangeNotifier {
 
   /// Tocco sul video (modo tocco): nascosti, i controlli compaiono e il
   /// conto riparte; visibili, si nascondono, salvo in pausa o con un
-  /// riquadro aperto.
-  void toggleControls() {
-    if (!_controlsVisible || _pauseScreen) {
+  /// riquadro aperto. Conta [wasVisible], com'erano quando il dito si è
+  /// posato: il tocco singolo arriva dopo l'attesa del doppio, e intanto
+  /// qualcos'altro può averli mostrati.
+  void toggleControls({required bool wasVisible}) {
+    if (!wasVisible || _pauseScreen) {
       pointerActivity();
       return;
     }
