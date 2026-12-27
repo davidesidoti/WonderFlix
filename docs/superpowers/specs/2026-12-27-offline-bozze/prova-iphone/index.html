@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="WF offline">
+  <meta name="theme-color" content="#0A0A0A">
+  <meta name="robots" content="noindex">
+  <title>WonderFlix offline test</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0 auto; max-width: 640px; background: #0A0A0A; color: #F2EBDD; font: 16px/1.45 -apple-system, system-ui, sans-serif;
+      padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 32px); }
+    h1 { font-size: 22px; margin: 0 0 12px; }
+    h2 { font-size: 17px; margin: 0 0 8px; }
+    section { border: 1px solid #2E2A22; border-radius: 12px; padding: 14px; margin: 0 0 14px; }
+    p { margin: 0 0 10px; }
+    .muted { color: #A79F8F; font-size: 14px; }
+    .code { font-size: 38px; letter-spacing: 6px; font-weight: 700; color: #D9B45B; margin: 4px 0 8px; }
+    button, input { font: inherit; border-radius: 10px; min-height: 44px; padding: 8px 14px; border: 1px solid #4A4333; background: #17140F; color: inherit; }
+    button.main { background: #D9B45B; color: #14110A; border-color: #D9B45B; font-weight: 600; }
+    button:disabled { opacity: .45; }
+    input { width: 100%; margin-bottom: 8px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .item { display: block; width: 100%; text-align: left; margin: 0 0 8px; overflow-wrap: anywhere; }
+    progress { width: 100%; accent-color: #D9B45B; }
+    video { width: 100%; background: #000; border-radius: 8px; margin-top: 8px; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.4 ui-monospace, Menlo, monospace; max-height: 320px; overflow: auto; margin: 8px 0 0; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <h1>WonderFlix offline test</h1>
+
+  <section id="home-hint" hidden>
+    <h2>First, add this page to the Home Screen</h2>
+    <p>Tap Share, then "Add to Home Screen", and open <b>WF offline</b> from there. Only that version can keep its files safely.</p>
+  </section>
+
+  <section>
+    <h2>This device</h2>
+    <p id="device" class="muted">Checking…</p>
+  </section>
+
+  <section id="login" hidden>
+    <h2>Sign in</h2>
+    <p>In WonderFlix, open Settings → Authorize a device and enter this code:</p>
+    <div id="code" class="code">······</div>
+    <p id="login-status" class="muted">Getting a code…</p>
+  </section>
+
+  <section id="picker" hidden>
+    <h2>Pick something to download</h2>
+    <input id="search" type="search" placeholder="Search a movie or episode" autocomplete="off">
+    <div id="results"></div>
+  </section>
+
+  <section id="saved" hidden>
+    <h2 id="title"></h2>
+    <p id="info" class="muted"></p>
+    <progress id="bar" max="1" value="0"></progress>
+    <p id="status" class="muted"></p>
+    <div class="row">
+      <button id="resume" class="main">Download</button>
+      <button id="pause">Pause</button>
+      <button id="remove">Delete files</button>
+    </div>
+    <div class="row">
+      <button id="check" class="main">Run offline check</button>
+      <button id="play">Just play it</button>
+      <button id="native">Play with Safari's player</button>
+    </div>
+    <video id="video" playsinline controls></video>
+  </section>
+
+  <section>
+    <h2>Report</h2>
+    <div class="row"><button id="copy">Copy report</button><button id="signout" hidden>Sign out</button></div>
+    <pre id="log"></pre>
+  </section>
+
+  <script src="hls.min.js"></script>
+  <script src="app.js?v=1"></script>
+</body>
+</html>
