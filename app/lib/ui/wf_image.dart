@@ -11,6 +11,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../app/motion.dart';
 import '../app/theme.dart';
 import '../core/jellyfin/image_urls.dart';
+import '../features/offline/offline_images.dart';
 
 typedef ImageBuilderFn = Widget Function(ImageRef image, BoxFit fit);
 
@@ -22,13 +23,17 @@ final wonderflixImageCache = CacheManager(Config(
   maxNrOfCacheObjects: 5000,
 ));
 
+/// Decodifica alla dimensione mostrata, non a quella originale.
+int? _decodeWidth(BuildContext context, BoxConstraints constraints) {
+  final width = constraints.maxWidth;
+  return width.isFinite && width > 0
+      ? (width * MediaQuery.devicePixelRatioOf(context)).round()
+      : null;
+}
+
 Widget _networkImage(ImageRef image, BoxFit fit) => LayoutBuilder(
       builder: (context, constraints) {
-        // Decodifica alla dimensione mostrata, non a quella originale.
-        final width = constraints.maxWidth;
-        final memWidth = width.isFinite && width > 0
-            ? (width * MediaQuery.devicePixelRatioOf(context)).round()
-            : null;
+        final memWidth = _decodeWidth(context, constraints);
         if (kIsWeb) return webNetworkImage(image, fit, memWidth);
         return CachedNetworkImage(
           imageUrl: image.url,
@@ -52,9 +57,21 @@ Widget _networkImage(ImageRef image, BoxFit fit) => LayoutBuilder(
 
 // CanvasKit su iPhone: la via <img> del pacchetto non crea le texture con tante immagini; NetworkImage decodifica i byte alla misura.
 @visibleForTesting
-Widget webNetworkImage(ImageRef image, BoxFit fit, int? memWidth) => Image(
-      image: ResizeImage.resizeIfNeeded(
-          memWidth, null, NetworkImage(image.url)),
+Widget webNetworkImage(ImageRef image, BoxFit fit, int? memWidth) =>
+    _fadingImage(
+        NetworkImage(image.url),
+        image,
+        fit,
+        memWidth,
+        (context, error, stackTrace) =>
+            const ImagePlaceholder(icon: LucideIcons.imageOff));
+
+/// [provider] decodificato alla misura [memWidth], con il blurhash di [image]
+/// finché non c'è.
+Widget _fadingImage(ImageProvider provider, ImageRef image, BoxFit fit,
+        int? memWidth, ImageErrorWidgetBuilder errorBuilder) =>
+    Image(
+      image: ResizeImage.resizeIfNeeded(memWidth, null, provider),
       fit: fit,
       frameBuilder: (context, child, frame, wasSynchronouslyLoaded) =>
           wasSynchronouslyLoaded
@@ -68,14 +85,23 @@ Widget webNetworkImage(ImageRef image, BoxFit fit, int? memWidth) => Image(
                           Opacity(opacity: o, child: child),
                       child: child,
                     ),
-      errorBuilder: (context, error, stackTrace) =>
-          const ImagePlaceholder(icon: LucideIcons.imageOff),
+      errorBuilder: errorBuilder,
+    );
+
+/// L'immagine salvata con un titolo scaricato; se il file non si legge,
+/// [network].
+Widget _savedImage(ImageProvider saved, ImageRef image, BoxFit fit,
+        Widget Function() network) =>
+    LayoutBuilder(
+      builder: (context, constraints) => _fadingImage(saved, image, fit,
+          _decodeWidth(context, constraints), (_, _, _) => network()),
     );
 
 /// Come si disegna un'immagine di rete (sostituito nei widget test).
 final imageBuilderProvider = Provider<ImageBuilderFn>((ref) => _networkImage);
 
-/// Immagine Jellyfin con cache su disco e blurhash durante il caricamento.
+/// Immagine Jellyfin con cache su disco e blurhash durante il caricamento. Se
+/// un titolo scaricato ha salvato lo stesso indirizzo si usa quel file.
 class WfImage extends ConsumerWidget {
   const WfImage({
     super.key,
@@ -92,7 +118,10 @@ class WfImage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final img = image;
     if (img == null) return ImagePlaceholder(icon: fallbackIcon);
-    return ref.watch(imageBuilderProvider)(img, fit);
+    final network = ref.watch(imageBuilderProvider);
+    final saved = ref.watch(offlineImageProvider)(img.url);
+    if (saved == null) return network(img, fit);
+    return _savedImage(saved, img, fit, () => network(img, fit));
   }
 }
 

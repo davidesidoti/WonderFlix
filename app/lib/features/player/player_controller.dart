@@ -7,9 +7,11 @@ import '../../core/jellyfin/item_models.dart';
 import '../../core/jellyfin/library_api.dart';
 import '../../core/jellyfin/playback_api.dart';
 import '../../core/jellyfin/playback_models.dart';
+import '../../core/offline/offline_models.dart';
 import '../../core/video/video_engine.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
+import '../offline/offline_playback.dart';
 import 'playback_authority.dart';
 import 'playback_service.dart';
 import 'player_providers.dart';
@@ -48,6 +50,7 @@ class PlayerViewState {
     this.subtitleIndex,
     this.subtitleDelay = Duration.zero,
     this.transcodingFallback = false,
+    this.localFallback = false,
     this.finished = false,
     this.segments = const [],
     this.nextEpisode,
@@ -76,6 +79,9 @@ class PlayerViewState {
 
   /// `true` dopo il ripiego automatico sulla transcodifica.
   final bool transcodingFallback;
+
+  /// `true` quando il file scaricato non si è aperto e si guarda in streaming.
+  final bool localFallback;
 
   /// Il video è arrivato alla fine: la schermata esce dal player.
   final bool finished;
@@ -112,6 +118,7 @@ class PlayerViewState {
     Object? subtitleIndex = _keep,
     Duration? subtitleDelay,
     bool? transcodingFallback,
+    bool? localFallback,
     bool? finished,
     List<MediaSegment>? segments,
     JellyfinItem? nextEpisode,
@@ -134,6 +141,7 @@ class PlayerViewState {
             : subtitleIndex as int?,
         subtitleDelay: subtitleDelay ?? this.subtitleDelay,
         transcodingFallback: transcodingFallback ?? this.transcodingFallback,
+        localFallback: localFallback ?? this.localFallback,
         finished: finished ?? this.finished,
         segments: segments ?? this.segments,
         nextEpisode: nextEpisode ?? this.nextEpisode,
@@ -142,6 +150,8 @@ class PlayerViewState {
 }
 
 /// Coordina una riproduzione:
+/// - fuori dai watch party, dal file scaricato se c'è; se non si apre, in
+///   streaming;
 /// - PlaybackInfo e apertura nel motore video;
 /// - un solo ripiego automatico sulla transcodifica se il direct play non
 ///   parte;
@@ -157,6 +167,7 @@ class PlayerController extends Notifier<PlayerViewState> {
   late PlaybackService _service;
   late PlaybackApi _api;
   late LibraryApi _library;
+  late OfflineLibrary _offline;
   late String _userId;
   late UserDataOverrides _overrides;
   late UserDataRevision _userDataRevision;
@@ -179,6 +190,10 @@ class PlayerController extends Notifier<PlayerViewState> {
   int _generation = 0;
   Duration _resumeAt = Duration.zero;
   bool _forceTranscode = false;
+
+  /// La copia scaricata non si usa più: non si è aperta, o si è scelto un
+  /// sottotitolo che solo il server sa mostrare.
+  bool _streamOnly = false;
 
   /// Tracce chieste all'ultima apertura (`null` = predefinite del server),
   /// riusate da [retry].
@@ -223,6 +238,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     _service = ref.read(playbackServiceProvider);
     _api = ref.read(playbackApiProvider);
     _library = ref.read(libraryApiProvider);
+    _offline = ref.read(offlineLibraryProvider);
     _userId = ref.read(currentUserIdProvider);
     _overrides = ref.read(userDataOverridesProvider.notifier);
     _userDataRevision = ref.read(userDataRevisionProvider.notifier);
@@ -262,12 +278,17 @@ class PlayerController extends Notifier<PlayerViewState> {
 
   /// Prepara e apre la riproduzione da [start]. Senza indici si usano le
   /// tracce predefinite del server; `subtitleIndex: -1` = nessun sottotitolo.
+  /// - [prepared]: piano del server già pronto, da usare così com'è.
+  /// - [localError]: errore del file scaricato, che questa apertura in
+  ///   streaming sostituisce; se fallisce anche lei si mostra quello.
   Future<void> _start(
     Duration start, {
     bool forceTranscode = false,
     String? mediaSourceId,
     int? audioIndex,
     int? subtitleIndex,
+    PlaybackPlan? prepared,
+    Object? localError,
   }) async {
     final generation = ++_generation;
     bool stale() =>
@@ -285,19 +306,31 @@ class PlayerController extends Notifier<PlayerViewState> {
     await previous?.stop();
     PlaybackPlan? plan;
     try {
-      final item = _view.item ?? await _library.item(_userId, args.itemId);
+      final sourceId = mediaSourceId ?? _view.plan?.mediaSource.id;
+      final downloaded =
+          forceTranscode || prepared != null || localError != null
+              ? null
+              : _downloaded(start,
+                  mediaSourceId: sourceId,
+                  audioIndex: audioIndex,
+                  subtitleIndex: subtitleIndex);
+      final item = _view.item ??
+          downloaded?.item ??
+          await _library.item(_userId, args.itemId);
       if (stale()) return;
       _emit(_view.copyWith(item: item));
-      plan = await _service.prepare(
-        itemId: args.itemId,
-        userId: _userId,
-        start: start,
-        forceTranscode: forceTranscode,
-        mediaSourceId: mediaSourceId ?? _view.plan?.mediaSource.id,
-        audioIndex: audioIndex,
-        subtitleIndex: subtitleIndex,
-        maxBitrate: _settings.quality.bitrate,
-      );
+      plan = downloaded?.plan ??
+          prepared ??
+          await _service.prepare(
+            itemId: args.itemId,
+            userId: _userId,
+            start: start,
+            forceTranscode: forceTranscode,
+            mediaSourceId: sourceId,
+            audioIndex: audioIndex,
+            subtitleIndex: subtitleIndex,
+            maxBitrate: _settings.quality.bitrate,
+          );
       if (stale()) return;
       if (plan.isTranscode) {
         final reasons = Uri.tryParse(plan.source.url)?.queryParameters[
@@ -324,16 +357,24 @@ class PlayerController extends Notifier<PlayerViewState> {
         await _engine.play();
         if (stale()) return;
       }
+      if (localError != null) _streamOnly = true;
+      // Quello che c'è sul disco vale subito; il server, se risponde, lo
+      // aggiorna dopo ([_loadExtras]).
+      final entry = _extrasRequested ? null : downloaded?.entry;
       _emit(_view.copyWith(
         status: PlayerStatus.ready,
         plan: plan,
         audioIndex: plan.audioIndex,
         subtitleIndex: plan.subtitleIndex,
         playing: _engine.playing,
+        localFallback: localError == null ? null : true,
+        segments: entry?.segments,
+        nextEpisode: _neighbor(entry, _offline.nextEpisode),
+        previousEpisode: _neighbor(entry, _offline.previousEpisode),
       ));
       if (!_extrasRequested) {
         _extrasRequested = true;
-        unawaited(_loadExtras(item));
+        unawaited(_loadExtras(item, saved: entry?.segments ?? const []));
       }
       final reporter =
           _reporter = ProgressReporter(api: _api, snapshot: _report);
@@ -346,6 +387,16 @@ class PlayerController extends Notifier<PlayerViewState> {
       await reporting;
     } on EngineOpenException catch (error) {
       if (stale()) return;
+      if (plan != null && plan.isLocal) {
+        _log.warning('file scaricato non aperto ($error): provo lo streaming');
+        return _start(
+          start,
+          mediaSourceId: plan.mediaSource.id,
+          audioIndex: audioIndex,
+          subtitleIndex: subtitleIndex,
+          localError: error,
+        );
+      }
       if (plan != null && !plan.isTranscode) {
         _log.info(
             'direct play non riuscito ($error): provo la transcodifica');
@@ -356,18 +407,66 @@ class PlayerController extends Notifier<PlayerViewState> {
           mediaSourceId: plan.mediaSource.id,
           audioIndex: plan.audioIndex,
           subtitleIndex: plan.subtitleIndex ?? -1,
+          localError: localError,
         );
       }
-      _fail(error);
+      _fail(error, localError: localError);
     } on Object catch (error) {
       if (stale()) return;
-      _fail(error);
+      _fail(error, localError: localError);
     }
   }
 
-  void _fail(Object error) {
+  void _fail(Object error, {Object? localError}) {
     _log.severe('errore: $error');
-    _emit(_view.copyWith(status: PlayerStatus.error, error: error));
+    if (localError == null) {
+      _emit(_view.copyWith(status: PlayerStatus.error, error: error));
+      return;
+    }
+    // Non è partito né il file né lo streaming: "Riprova" ricomincia dal
+    // file, e il ripiego sulla conversione non c'è stato.
+    _forceTranscode = false;
+    _emit(_view.copyWith(
+        status: PlayerStatus.error,
+        error: localError,
+        transcodingFallback: false));
+  }
+
+  /// La copia scaricata da aprire, o `null` se si usa il server: non c'è, si
+  /// è in un watch party, o è una versione diversa da [mediaSourceId] (gli
+  /// indici delle tracce sarebbero altri).
+  ({OfflineEntry entry, JellyfinItem item, PlaybackPlan plan})? _downloaded(
+    Duration start, {
+    String? mediaSourceId,
+    int? audioIndex,
+    int? subtitleIndex,
+  }) {
+    if (args.party != null || _streamOnly) return null;
+    try {
+      final entry = _offline.readyEntry(args.itemId);
+      if (entry == null) return null;
+      final plan = offlinePlaybackPlan(_offline, entry,
+          start: start, audioIndex: audioIndex, subtitleIndex: subtitleIndex);
+      if (mediaSourceId != null && plan.mediaSource.id != mediaSourceId) {
+        return null;
+      }
+      return (entry: entry, item: entry.item, plan: plan);
+    } on Object catch (error) {
+      _log.warning('titolo scaricato non leggibile: ${error.runtimeType}');
+      return null;
+    }
+  }
+
+  /// L'episodio scaricato accanto a [entry], secondo [find].
+  JellyfinItem? _neighbor(
+      OfflineEntry? entry, OfflineEntry? Function(OfflineEntry) find) {
+    if (entry == null) return null;
+    try {
+      return find(entry)?.item;
+    } on Object catch (error) {
+      _log.warning('episodio scaricato non leggibile: ${error.runtimeType}');
+      return null;
+    }
   }
 
   /// Seleziona nel motore le tracce del piano, prima della partenza. In
@@ -575,6 +674,9 @@ class PlayerController extends Notifier<PlayerViewState> {
   Future<void> selectSubtitle(int? index) => _serialized(() async {
         final plan = _view.plan;
         if (plan == null || !_ready || index == _view.subtitleIndex) return;
+        if (plan.isLocal && index != null && !playsLocally(plan, index)) {
+          return _streamForSubtitle(plan, index);
+        }
         if (plan.burnsIn(_view.subtitleIndex) || plan.burnsIn(index)) {
           // Sottotitolo bruciato nel video: il server deve rifare la
           // conversione.
@@ -594,12 +696,44 @@ class PlayerController extends Notifier<PlayerViewState> {
         _reporter?.onEvent();
       });
 
+  /// Il sottotitolo [index] non si può mostrare dal file scaricato: si passa
+  /// al server, ma solo se risponde. Senza rete il film va avanti com'è.
+  Future<void> _streamForSubtitle(PlaybackPlan plan, int index) async {
+    final forceTranscode = plan.burnsIn(index);
+    final audioIndex = _view.audioIndex;
+    final PlaybackPlan remote;
+    try {
+      remote = await _service.prepare(
+        itemId: args.itemId,
+        userId: _userId,
+        start: _engine.position,
+        forceTranscode: forceTranscode,
+        mediaSourceId: plan.mediaSource.id,
+        audioIndex: audioIndex,
+        subtitleIndex: index,
+        maxBitrate: _settings.quality.bitrate,
+      );
+    } on Object catch (error) {
+      _log.warning('sottotitolo $index non disponibile senza il server '
+          '(${error.runtimeType}): resta il precedente');
+      return;
+    }
+    if (!_current(plan)) return;
+    _streamOnly = true;
+    return _start(remote.source.start,
+        forceTranscode: forceTranscode,
+        audioIndex: audioIndex,
+        subtitleIndex: index,
+        prepared: remote);
+  }
+
   /// Rilegge PlaybackInfo dopo un sottotitolo scaricato o caricato
   /// (decisione 8). Le tracce nuove entrano nella lista senza ripartire solo
   /// se quelle di prima ci sono ancora tutte con lo stesso indice e ogni
   /// sottotitolo nuovo è consegnato a parte; altrimenti serviranno dalla
   /// prossima riproduzione. La traccia scelta non cambia: una nuova si
   /// carica nel motore solo quando l'utente la sceglie ([selectSubtitle]).
+  /// Con un titolo scaricato la traccia nuova si legge dal server.
   Future<SubtitleRefresh> refreshSubtitleStreams() async {
     final plan = _view.plan;
     if (plan == null || !_ready) return SubtitleRefresh.unchanged;
@@ -637,7 +771,11 @@ class PlayerController extends Notifier<PlayerViewState> {
         return now != null && _sameTrack(s, now);
       });
       if (!kept || !newSubtitles.every((s) => s.deliveredExternally)) {
-        result = SubtitleRefresh.nextPlayback;
+        // La prossima volta si riapre il file scaricato, con le tracce
+        // salvate allora: non si promette quello che non succede.
+        result = current.isLocal
+            ? SubtitleRefresh.unchanged
+            : SubtitleRefresh.nextPlayback;
         return;
       }
       _emit(_view.copyWith(
@@ -702,8 +840,11 @@ class PlayerController extends Notifier<PlayerViewState> {
   }
 
   /// Segmenti ed episodio successivo, a riproduzione già partita: se non
-  /// arrivano il player funziona lo stesso, senza pulsanti extra.
-  Future<void> _loadExtras(JellyfinItem item) async {
+  /// arrivano il player funziona lo stesso, senza pulsanti extra. Di un
+  /// titolo scaricato valgono i segmenti [saved] con lui e restano gli episodi
+  /// vicini trovati sul disco, se il server non ne dà.
+  Future<void> _loadExtras(JellyfinItem item,
+      {List<MediaSegment> saved = const []}) async {
     Future<T> safely<T>(
         Future<T> Function() load, T fallback, String what) async {
       try {
@@ -715,8 +856,10 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
 
     final seriesId = item.seriesId;
-    final segments = safely(
-        () => _api.mediaSegments(item.id), const <MediaSegment>[], 'segmenti');
+    final segments = saved.isNotEmpty
+        ? Future.value(saved)
+        : safely(() => _api.mediaSegments(item.id), const <MediaSegment>[],
+            'segmenti');
     final next = item.kind == ItemKind.episode && seriesId != null
         ? safely<JellyfinItem?>(
             () => _library.nextEpisode(_userId, seriesId, item.id),
@@ -769,9 +912,33 @@ class PlayerController extends Notifier<PlayerViewState> {
       _log.warning('chiusura del motore: $error');
     }
     if (reporter != null && item != null) {
+      if (_view.plan?.isLocal ?? false) {
+        await _closeLocal(item, position);
+        return;
+      }
       final watched = _markWatched && await _setPlayed(item);
       await _refreshUserData(item, position, watched: watched);
     }
+  }
+
+  /// Attesa massima di ogni risposta del server chiudendo un titolo scaricato:
+  /// senza rete la richiesta può restare appesa.
+  static const localCloseTimeout = Duration(seconds: 3);
+
+  /// Come in streaming, ma la stima locale vale subito e resta anche se il
+  /// server non risponde (compreso il "visto").
+  Future<void> _closeLocal(JellyfinItem item, Duration position) async {
+    final watched = _markWatched;
+    try {
+      _applyEstimate(item, position, watched: watched);
+    } on Object catch (error) {
+      _log.info('dati utente non aggiornati: $error');
+    }
+    if (watched) {
+      await _setPlayed(item).timeout(localCloseTimeout, onTimeout: () => false);
+    }
+    await _refreshUserData(item, position,
+        watched: watched, timeout: localCloseTimeout);
   }
 
   /// Segna [item] come visto, dopo il report di fine (che altrimenti
@@ -786,28 +953,36 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
   }
 
+  /// Stima locale dei dati utente, lasciando [item] a [position].
+  void _applyEstimate(JellyfinItem item, Duration position,
+      {required bool watched}) {
+    final ticks = durationToTicks(position);
+    final runtime = item.runTimeTicks;
+    final current = _overrides.effective(item);
+    _overrides.apply(
+      item.id,
+      watched
+          ? UserDataOverrides.watchedData(current)
+          : current.copyWith(
+              playbackPositionTicks: ticks,
+              playedPercentage: runtime == null || runtime == 0
+                  ? null
+                  : ticks / runtime * 100,
+            ),
+    );
+  }
+
   /// Aggiorna subito minutaggio e percentuale in tutta l'app (Home, schede,
   /// prossimo episodio) senza aspettare il WebSocket: prima una stima
   /// locale, poi i dati del server se raggiungibile.
   Future<void> _refreshUserData(JellyfinItem item, Duration position,
-      {bool watched = false}) async {
+      {bool watched = false, Duration? timeout}) async {
     try {
-      final ticks = durationToTicks(position);
-      final runtime = item.runTimeTicks;
-      final current = _overrides.effective(item);
-      _overrides.apply(
-        item.id,
-        watched
-            ? UserDataOverrides.watchedData(current)
-            : current.copyWith(
-                playbackPositionTicks: ticks,
-                playedPercentage: runtime == null || runtime == 0
-                    ? null
-                    : ticks / runtime * 100,
-              ),
-      );
+      _applyEstimate(item, position, watched: watched);
       try {
-        _overrides.apply(item.id, await _api.userData(_userId, item.id));
+        final data = _api.userData(_userId, item.id);
+        _overrides.apply(
+            item.id, await (timeout == null ? data : data.timeout(timeout)));
       } on Object catch (error) {
         _log.info('dati utente non aggiornati dal server: $error');
       }

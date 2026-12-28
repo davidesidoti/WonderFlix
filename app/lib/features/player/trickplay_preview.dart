@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/jellyfin/item_models.dart';
+import '../offline/offline_images.dart';
 import 'player_providers.dart';
 import 'trickplay.dart';
 
@@ -28,6 +29,19 @@ class TrickplayPreview extends ConsumerWidget {
     final cellHeight = info.height * scale;
     final sheetWidth = cellWidth * info.tileWidth;
     final sheetHeight = cellHeight * info.tileHeight;
+    final decodeWidth =
+        (sheetWidth * MediaQuery.devicePixelRatioOf(context)).round();
+    final saved = ref.watch(offlineImageProvider)(url);
+    Widget sheet(ImageProvider image,
+            {Key? key, ImageErrorWidgetBuilder? errorBuilder}) =>
+        Image(
+          key: key,
+          image: ResizeImage(image, width: decodeWidth),
+          width: sheetWidth,
+          fit: BoxFit.fitWidth,
+          alignment: Alignment.topLeft,
+          errorBuilder: errorBuilder,
+        );
     return SizedBox(
       width: cellWidth,
       height: cellHeight,
@@ -47,14 +61,14 @@ class TrickplayPreview extends ConsumerWidget {
             // - decodificato alla larghezza mostrata (mai oltre quella
             //   originale), per non tenere in memoria mosaici più grandi del
             //   necessario.
-            child: Image(
+            child: sheet(
+              saved ?? ref.watch(authImageProvider)(url),
               key: ValueKey(url),
-              image: ResizeImage(ref.watch(authImageProvider)(url),
-                  width: (sheetWidth * MediaQuery.devicePixelRatioOf(context))
-                      .round()),
-              width: sheetWidth,
-              fit: BoxFit.fitWidth,
-              alignment: Alignment.topLeft,
+              // Un file salvato che non si legge: si chiede al server.
+              errorBuilder: saved == null
+                  ? null
+                  : (_, _, _) => sheet(ref.read(authImageProvider)(url),
+                      errorBuilder: (_, _, _) => const SizedBox.shrink()),
             ),
           ),
         ),

@@ -30,6 +30,9 @@ class PlaybackPlan {
 
   bool get isTranscode => method == PlayMethod.transcode;
 
+  /// Un titolo scaricato, letto dal disco (`offlinePlaybackPlan`).
+  bool get isLocal => source.url.startsWith('file:');
+
   /// `true` se il sottotitolo [index] viene bruciato nel video dal server:
   /// cambiarlo richiede una nuova conversione.
   /// - In transcodifica: ogni sottotitolo non consegnato a parte (grafico).
@@ -43,6 +46,13 @@ class PlaybackPlan {
     if (isTranscode) return !stream.deliveredExternally;
     return stream.deliveryMethod == 'Encode';
   }
+}
+
+/// Traccia da mostrare: quella chiesta, altrimenti la predefinita. Un indice
+/// negativo vuol dire nessuna.
+int? chosenTrack(int? requested, int? fallback) {
+  final value = requested ?? fallback;
+  return value == null || value < 0 ? null : value;
 }
 
 /// Sceglie come riprodurre un elemento: direct play dal file originale
@@ -135,11 +145,6 @@ class PlaybackService {
       throw const PlaybackUnavailableException(null);
     }
 
-    int? chosen(int? requested, int? fallback) {
-      final value = requested ?? fallback;
-      return value == null || value < 0 ? null : value;
-    }
-
     return PlaybackPlan(
       itemId: itemId,
       method: method,
@@ -150,8 +155,9 @@ class PlaybackService {
         headers: {'Authorization': _authorization()},
         start: start,
       ),
-      audioIndex: chosen(audioIndex, source.defaultAudioStreamIndex),
-      subtitleIndex: chosen(subtitleIndex, source.defaultSubtitleStreamIndex),
+      audioIndex: chosenTrack(audioIndex, source.defaultAudioStreamIndex),
+      subtitleIndex:
+          chosenTrack(subtitleIndex, source.defaultSubtitleStreamIndex),
     );
   }
 
