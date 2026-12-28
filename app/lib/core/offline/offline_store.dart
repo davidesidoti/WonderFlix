@@ -1,6 +1,9 @@
 import 'offline_models.dart';
 import 'offline_progress.dart';
 
+/// Byte liberi per l'utente e byte totali di un disco.
+typedef DiskSpace = ({int free, int total});
+
 /// Dove stanno i titoli scaricati: `<radice>/<utente>/<titolo>/`, con
 /// `entry.json`, il video e gli altri file.
 abstract class OfflineStore {
@@ -42,6 +45,6 @@ abstract class OfflineStore {
   /// Byte occupati dalla voce, download parziale compreso.
   Future<int> usedBytes(OfflineEntry entry);
 
-  /// Spazio libero dove si salvano i titoli; `null` se non si può sapere.
-  Future<int?> freeBytes();
+  /// Il disco dove si salvano i titoli; `null` se non si può sapere.
+  Future<DiskSpace?> space();
 }

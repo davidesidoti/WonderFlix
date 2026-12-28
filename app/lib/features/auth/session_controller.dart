@@ -9,6 +9,10 @@ import '../../core/jellyfin/auth_api.dart';
 import '../../core/jellyfin/auth_models.dart';
 import '../../core/jellyfin/json_fields.dart';
 import '../../core/jellyfin/user_image_api.dart';
+import '../../core/storage/profile_store.dart';
+import '../offline/offline_controller.dart';
+import '../offline/offline_progress_queue.dart';
+import '../player/player_active.dart';
 import '../profiles/profile_preferences.dart';
 import '../settings/device_push_controller.dart';
 import 'auth_service.dart';
@@ -65,6 +69,25 @@ final class SessionSignedIn extends SessionState {
   final JellyfinUser user;
 }
 
+/// Senza server, ma con dei titoli scaricati da [profile] (spec offline §8):
+/// si guardano quelli e basta. Il client non ha credenziali.
+final class SessionOffline extends SessionState {
+  const SessionOffline(this.profile,
+      {this.reason = UnreachableReason.offline});
+  final StoredProfile profile;
+  final UnreachableReason reason;
+}
+
+extension SessionUser on SessionState {
+  /// Di chi sono i dati mostrati, anche senza rete. Per chiedere qualcosa al
+  /// server serve [SessionSignedIn].
+  String? get userId => switch (this) {
+        SessionSignedIn(:final user) => user.id,
+        SessionOffline(:final profile) => profile.userId,
+        _ => null,
+      };
+}
+
 class SessionController extends Notifier<SessionState> {
   @override
   SessionState build() {
@@ -83,13 +106,21 @@ class SessionController extends Notifier<SessionState> {
 
   AuthService get _auth => ref.read(authServiceProvider);
 
+  /// Dal contenitore: i titoli scaricati seguono la sessione, e con `ref`
+  /// Riverpod ci vedrebbe un giro. Si usano solo dentro le azioni, mai in
+  /// [build].
+  OfflineController get _offline =>
+      ref.container.read(offlineControllerProvider.notifier);
+  OfflineProgressQueue get _offlineProgress =>
+      ref.container.read(offlineProgressQueueProvider.notifier);
+
   /// Un risultato che arriva dopo un cambio di stato (per esempio "Cambia
   /// profilo" dallo splash) si scarta: l'utente ha già scelto altro.
   Future<void> restore() async {
     final before = state;
     SessionState next;
     try {
-      next = _stateFor(await _auth.restore());
+      next = await _orOffline(await _auth.restore());
     } on Object {
       // Difesa in profondità: nessun errore imprevisto deve bloccare l'avvio
       // sulla schermata di splash.
@@ -107,12 +138,48 @@ class SessionController extends Notifier<SessionState> {
     final before = state;
     SessionState next;
     try {
-      next = _stateFor(await _auth.openProfile(userId), retryUserId: userId);
+      next = await _orOffline(await _auth.openProfile(userId),
+          retryUserId: userId);
     } on Object {
       next = SessionUnreachable(retryUserId: userId);
     }
     if (!ref.mounted || !identical(state, before)) return;
     _apply(next);
+  }
+
+  /// Come [_stateFor], ma senza server si aprono i titoli scaricati del
+  /// profilo, se ne ha di pronti.
+  Future<SessionState> _orOffline(RestoreResult result,
+      {String? retryUserId}) async {
+    if (result is RestoreServerUnreachable) {
+      final profile = _auth.book.byId(result.userId ?? '');
+      if (profile != null &&
+          await _offline.hasReady(profile.userId)) {
+        return SessionOffline(profile, reason: result.reason);
+      }
+    }
+    return _stateFor(result, retryUserId: retryUserId);
+  }
+
+  /// Riprova il server da [SessionOffline]; se non risponde lo stato non
+  /// cambia. Mentre si guarda un video non fa nulla: niente deve
+  /// interromperlo.
+  Future<void> retryOnline() async {
+    final before = state;
+    if (before is! SessionOffline || ref.read(playerActiveProvider)) return;
+    final RestoreResult result;
+    try {
+      result = await _auth.openProfile(before.profile.userId);
+    } on Object catch (error) {
+      _log.warning('nuovo tentativo non riuscito: ${error.runtimeType}');
+      return;
+    }
+    if (!ref.mounted || !identical(state, before)) return;
+    if (result is RestoreServerUnreachable) return;
+    // Un video aperto durante il tentativo: un accesso riuscito non lo tocca,
+    // un profilo scaduto lo chiuderebbe. Ci pensa il prossimo tentativo.
+    if (result is! RestoredSession && ref.read(playerActiveProvider)) return;
+    _apply(_stateFor(result));
   }
 
   /// Lancia [ApiException] o `ProfileLimitException`: la UI mostra il
@@ -196,7 +263,10 @@ class SessionController extends Notifier<SessionState> {
     final String? removed;
     try {
       final active = _auth.activeUserId;
-      if (active != null) await _forgetPush(active);
+      if (active != null) {
+        await _forgetPush(active);
+        await _sendProgress();
+      }
       removed = await _auth.logout();
     } finally {
       _leaving = false;
@@ -204,7 +274,10 @@ class SessionController extends Notifier<SessionState> {
     // Lo stato cambia subito, senza aspettare le preferenze: la shell non
     // mostra un fotogramma con quelle del PC.
     _apply(_afterLeaving());
-    if (removed != null) await _forgetPreferences(removed);
+    if (removed != null) {
+      await _forgetOffline(removed);
+      await _forgetPreferences(removed);
+    }
   }
 
   /// "Rimuovi" in "Gestisci profili" (spec K §9.4), con le preferenze.
@@ -222,6 +295,7 @@ class SessionController extends Notifier<SessionState> {
     if (leaving) _leaving = true;
     try {
       await _forgetPush(userId);
+      if (leaving) await _sendProgress();
       await _auth.removeProfile(userId);
     } finally {
       if (leaving) _leaving = false;
@@ -235,6 +309,7 @@ class SessionController extends Notifier<SessionState> {
       // guarda?" vuoto mentre si cancellano le preferenze.
       _apply(_afterLeaving());
     }
+    await _forgetOffline(userId);
     await _forgetPreferences(userId);
   }
 
@@ -287,6 +362,29 @@ class SessionController extends Notifier<SessionState> {
       await ref.read(devicePushProvider.notifier).forgetUser(userId);
     } on Object catch (error) {
       _log.warning('push del profilo non tolte: ${error.runtimeType}');
+    }
+  }
+
+  /// Quanto si aspettano i progressi di un profilo che esce: senza rete si
+  /// esce lo stesso.
+  static const progressTimeout = Duration(seconds: 3);
+
+  /// I progressi fatti senza rete partono finché il token vale.
+  Future<void> _sendProgress() async {
+    try {
+      await _offlineProgress.sync().timeout(progressTimeout);
+    } on Object catch (error) {
+      _log.info('progressi non mandati: ${error.runtimeType}');
+    }
+  }
+
+  /// I titoli scaricati sono del profilo che esce (spec offline §8).
+  Future<void> _forgetOffline(String userId) async {
+    try {
+      await _offlineProgress.forget(userId);
+      await _offline.deleteUser(userId);
+    } on Object catch (error) {
+      _log.warning('titoli scaricati non tolti: ${error.runtimeType}');
     }
   }
 
@@ -374,8 +472,12 @@ class SessionController extends Notifier<SessionState> {
 
   void _publishProfiles() {
     if (!ref.mounted) return;
+    final current = state;
     ref.read(profilesProvider.notifier).set(ProfilesState(
-        book: _auth.book, activeUserId: _auth.activeUserId));
+        book: _auth.book,
+        activeUserId: _auth.activeUserId,
+        offlineUserId:
+            current is SessionOffline ? current.profile.userId : null));
   }
 }
 

@@ -51,10 +51,10 @@ final class SkipFeedback extends PlayerFeedback {
 }
 
 /// Avvisi del player che prima erano SnackBar.
-enum PlayerNotice { transcoding, subtitleNextPlayback }
+enum PlayerNotice { transcoding, localFallback, subtitleNextPlayback }
 
-/// Avviso del player (conversione in corso, sottotitolo per la prossima
-/// riproduzione): sta nella pillola, [PlayerChromeController.noticeDuration].
+/// Avviso del player (conversione in corso, file scaricato che non si apre,
+/// sottotitolo per la prossima riproduzione): sta nella pillola, [PlayerChromeController.noticeDuration].
 final class NoticeFeedback extends PlayerFeedback {
   const NoticeFeedback(this.notice);
 

@@ -19,7 +19,10 @@ import 'subtitle_preview.dart';
 /// server, che le usa per scegliere le tracce), più la dimensione, che resta
 /// su questo PC.
 class LanguageSettingsSection extends ConsumerWidget {
-  const LanguageSettingsSection({super.key});
+  const LanguageSettingsSection({super.key, this.fromServer = true});
+
+  /// `false`: senza server, solo la dimensione dei sottotitoli.
+  final bool fromServer;
 
   /// Larghezza dell'anteprima accanto all'elenco e spazio tra i due.
   static const previewWidth = 360.0;
@@ -84,27 +87,28 @@ class LanguageSettingsSection extends ConsumerWidget {
     );
     final list = AdminList(
       children: [
-        ...switch (ref.watch(languagePreferencesProvider)) {
-          AsyncData(:final value) => _languageRows(context, ref, value),
-          AsyncError(:final error) => [
-              SettingsRow(
-                label: describeError(l, error),
-                trailing: TextButton(
-                  onPressed: () => ref.invalidate(languagePreferencesProvider),
-                  child: Text(l.retry),
+        if (fromServer)
+          ...switch (ref.watch(languagePreferencesProvider)) {
+            AsyncData(:final value) => _languageRows(context, ref, value),
+            AsyncError(:final error) => [
+                SettingsRow(
+                  label: describeError(l, error),
+                  trailing: TextButton(
+                    onPressed: () => ref.invalidate(languagePreferencesProvider),
+                    child: Text(l.retry),
+                  ),
                 ),
-              ),
-            ],
-          _ => [
-              SettingsRow(
-                label: l.settingsLoading,
-                trailing: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
-              ),
-            ],
-        },
+              ],
+            _ => [
+                SettingsRow(
+                  label: l.settingsLoading,
+                  trailing: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2)),
+                ),
+              ],
+          },
         size,
       ],
     );

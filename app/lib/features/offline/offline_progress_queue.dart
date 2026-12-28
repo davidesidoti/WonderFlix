@@ -45,16 +45,18 @@ class OfflineProgressQueue extends Notifier<void> {
         .read(offlineServicesProvider.future)
         .then((services) => services?.store, onError: (Object _) => null);
     ref.listen(sessionControllerProvider, (previous, session) {
-      if (session is! SessionSignedIn) return;
-      if (previous is SessionSignedIn && previous.user.id == session.user.id) {
-        return;
+      final userId = session.userId;
+      if (userId == null) return;
+      if (previous?.userId != userId) {
+        unawaited(_onUser(userId));
+      } else if (previous is SessionOffline && session is SessionSignedIn) {
+        unawaited(sync());
       }
-      unawaited(_onSignedIn(session.user.id));
     });
     ref.onDispose(() => _retry?.cancel());
-    final session = ref.read(sessionControllerProvider);
-    if (session is SessionSignedIn) {
-      unawaited(Future.microtask(() => _onSignedIn(session.user.id)));
+    final userId = ref.read(sessionControllerProvider).userId;
+    if (userId != null) {
+      unawaited(Future.microtask(() => _onUser(userId)));
     }
   }
 
@@ -74,12 +76,12 @@ class OfflineProgressQueue extends Notifier<void> {
   Map<String, OfflineProgress> _of(String userId) =>
       _pending[jellyfinIdKey(userId)] ??= {};
 
-  Future<void> _onSignedIn(String userId) async {
+  /// Anche senza rete: qui [sync] non fa niente.
+  Future<void> _onUser(String userId) async {
     await _load(userId);
     if (!ref.mounted || _of(userId).isEmpty) return;
     // Il server non li sa ancora: "Riprendi" deve partire da qui.
-    final session = ref.read(sessionControllerProvider);
-    if (session is SessionSignedIn && session.user.id == userId) {
+    if (ref.read(sessionControllerProvider).userId == userId) {
       final overrides = ref.read(userDataOverridesProvider);
       ref.read(userDataOverridesProvider.notifier).applyAll({
         for (final progress in _of(userId).values)
@@ -104,6 +106,14 @@ class OfflineProgressQueue extends Notifier<void> {
       watched: watched,
     );
     await _save(store, userId);
+  }
+
+  /// Dimentica [userId], tolto da questo dispositivo: il suo file lo
+  /// cancella `OfflineController.deleteUser`.
+  Future<void> forget(String userId) async {
+    _pending.remove(jellyfinIdKey(userId));
+    _loading.remove(jellyfinIdKey(userId));
+    await _saving;
   }
 
   Future<void> _save(OfflineStore store, String userId) =>
@@ -171,6 +181,11 @@ class OfflineProgressQueue extends Notifier<void> {
             lastPlayed: progress.at,
           );
     }
+    if (!ref.mounted) return;
+    // Alla prossima apertura senza rete la coda sarà vuota: lo sa il titolo.
+    await ref
+        .read(offlineControllerProvider.notifier)
+        .rememberUserData(userId, itemId, result);
     if (!ref.mounted || !_signedInAs(userId)) return;
     ref.read(userDataOverridesProvider.notifier).apply(itemId, result);
     ref.read(userDataRevisionProvider.notifier).bump();

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wonderflix/core/jellyfin/api_exception.dart';
 import 'package:wonderflix/core/jellyfin/auth_models.dart';
 import 'package:wonderflix/core/jellyfin/item_models.dart';
+import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/core/offline/offline_progress.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/library/library_providers.dart';
@@ -16,6 +17,7 @@ import '../../support/fake_session_controller.dart';
 import '../../support/library_fakes.dart';
 import '../../support/offline_fakes.dart';
 import '../../support/playback_fakes.dart';
+import '../../support/profile_fakes.dart';
 import '../../support/test_data.dart';
 
 final _noon = DateTime.utc(2026, 12, 28, 12);
@@ -151,6 +153,38 @@ void main() {
     playback.error = const NotFoundException();
     await start();
     expect(store.progress['u1'], isEmpty);
+  });
+
+  test('senza server valgono subito; al ritorno della rete partono e il '
+      'titolo li ricorda', () async {
+    store
+      ..progress['u1'] = [saved()]
+      ..entries['u1/m1'] =
+          testOfflineEntry(status: OfflineStatus.ready, itemId: 'm1')
+      ..intact.add('u1/m1');
+    await start(initial: SessionOffline(testProfile()));
+    expect(
+        container.read(userDataOverridesProvider)['m1']!.playbackPosition,
+        const Duration(minutes: 40));
+    expect(library.savedProgress, isEmpty);
+
+    session.set(const SessionSignedIn(testUser));
+    await pumpEventQueue(times: 100);
+    expect(library.savedProgress, hasLength(1));
+    expect(store.progress['u1'], isEmpty);
+    expect(store.entries['u1/m1']!.item.userData.playbackPosition,
+        const Duration(minutes: 40));
+  });
+
+  test('un profilo tolto non lascia progressi in memoria', () async {
+    playback.error = const ServerUnreachableException();
+    final queue = await start();
+    await queue.record('u1', _film, const Duration(minutes: 40));
+    await queue.forget('u1');
+    store.progress.clear();
+    playback.error = null;
+    await queue.sync();
+    expect(library.savedProgress, isEmpty);
   });
 
   test('i progressi di un profilo non vanno a un altro', () async {

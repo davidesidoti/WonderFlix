@@ -149,13 +149,13 @@ void main() {
     expect(await store.usedBytes(entry), 0);
     await store.writeAsset(entry, 'video.part', List.filled(100, 0));
     expect(await store.usedBytes(entry), 100);
-    expect(await store.freeBytes(), isNull);
+    expect(await store.space(), isNull);
     expect(
-        await FileOfflineStore(root, freeSpace: (_) async => 42).freeBytes(),
-        42);
+        await FileOfflineStore(root, diskSpace: (_) async => (free: 42, total: 100)).space(),
+        (free: 42, total: 100));
     expect(
-        await FileOfflineStore(root, freeSpace: (_) => throw StateError('x'))
-            .freeBytes(),
+        await FileOfflineStore(root, diskSpace: (_) => throw StateError('x'))
+            .space(),
         isNull);
   });
 }

@@ -30,6 +30,11 @@ class _FakeDownloads implements BackgroundDownloads {
   _FakeDownloads(this.temp);
 
   final Directory temp;
+  int permissionRequests = 0;
+
+  @override
+  Future<void> requestNotifications() async => permissionRequests++;
+
   final running = <String, DownloadTask>{};
   final paused = <String>{};
   final partials = <String, ResumeData>{};

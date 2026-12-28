@@ -74,6 +74,7 @@ class _WonderflixAppState extends ConsumerState<WonderflixApp> {
       case SessionSignedOut():
       case SessionChoosingProfile():
       case SessionUnreachable():
+      case SessionOffline():
         _pendingTapRoute = null;
     }
   }
@@ -105,6 +106,7 @@ class _WonderflixAppState extends ConsumerState<WonderflixApp> {
         case SessionSignedOut():
         case SessionChoosingProfile():
         case SessionUnreachable():
+        case SessionOffline():
           _pendingTapRoute = null;
       }
     });

@@ -379,11 +379,19 @@ class PlayerErrorLayer extends StatelessWidget {
     required this.onRetry,
     required this.onBack,
     required this.backLabel,
+    this.fileBroken = false,
+    this.onDownloadAgain,
   });
 
   final JellyfinItem? item;
   final Object? error;
   final VoidCallback onRetry;
+
+  /// Non si apre il file scaricato: lo dice il testo.
+  final bool fileBroken;
+
+  /// "Scarica di nuovo"; `null` dove non si può.
+  final VoidCallback? onDownloadAgain;
   final VoidCallback onBack;
   final String backLabel;
 
@@ -435,11 +443,14 @@ class PlayerErrorLayer extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       text(
-                          failure == null
+                          fileBroken
+                              ? l.offlineFileBroken
+                              : failure == null
                               ? l.errorGeneric
                               : describeError(l, failure),
                           bodyStyle),
-                      if (failure is! PlaybackUnavailableException) ...[
+                      if (!fileBroken &&
+                          failure is! PlaybackUnavailableException) ...[
                         const SizedBox(height: 8),
                         text(l.playerErrorHint, bodyStyle),
                       ],
@@ -462,6 +473,11 @@ class PlayerErrorLayer extends StatelessWidget {
                               icon: LucideIcons.rotateCcw,
                               autofocus: true,
                               onPressed: onRetry),
+                          if (onDownloadAgain != null)
+                            WfButton.secondary(
+                                label: l.offlineDownloadAgain,
+                                icon: LucideIcons.arrowDownToLine,
+                                onPressed: onDownloadAgain),
                           WfButton.secondary(
                               label: backLabel,
                               icon: LucideIcons.arrowLeft,

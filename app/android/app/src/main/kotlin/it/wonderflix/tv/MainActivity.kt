@@ -57,8 +57,9 @@ class MainActivity : FlutterActivity() {
                     )
                     "isTv" -> result.success(BuildConfig.IS_TV)
                     // Spazio per i download (core/offline/free_space_android.dart).
-                    "freeSpace" -> try {
-                        result.success(StatFs(call.argument<String>("path")!!).availableBytes)
+                    "diskSpace" -> try {
+                        val disk = StatFs(call.argument<String>("path")!!)
+                        result.success(listOf(disk.availableBytes, disk.totalBytes))
                     } catch (e: Exception) {
                         result.error("stat_failed", e.toString(), null)
                     }

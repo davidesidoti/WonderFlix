@@ -52,6 +52,7 @@ class PlayerViewState {
     this.subtitleDelay = Duration.zero,
     this.transcodingFallback = false,
     this.localFallback = false,
+    this.streamError,
     this.finished = false,
     this.segments = const [],
     this.nextEpisode,
@@ -84,6 +85,10 @@ class PlayerViewState {
   /// `true` quando il file scaricato non si è aperto e si guarda in streaming.
   final bool localFallback;
 
+  /// Il file scaricato non si è aperto ([error]) e nemmeno lo streaming provato
+  /// al suo posto: questo è il suo errore.
+  final Object? streamError;
+
   /// Il video è arrivato alla fine: la schermata esce dal player.
   final bool finished;
 
@@ -104,7 +109,8 @@ class PlayerViewState {
 
   static const _keep = Object();
 
-  /// `error`, `audioIndex` e `subtitleIndex` accettano `null` esplicito.
+  /// `error`, `streamError`, `audioIndex` e `subtitleIndex` accettano `null`
+  /// esplicito.
   PlayerViewState copyWith({
     PlayerStatus? status,
     JellyfinItem? item,
@@ -120,6 +126,7 @@ class PlayerViewState {
     Duration? subtitleDelay,
     bool? transcodingFallback,
     bool? localFallback,
+    Object? streamError = _keep,
     bool? finished,
     List<MediaSegment>? segments,
     JellyfinItem? nextEpisode,
@@ -143,6 +150,8 @@ class PlayerViewState {
         subtitleDelay: subtitleDelay ?? this.subtitleDelay,
         transcodingFallback: transcodingFallback ?? this.transcodingFallback,
         localFallback: localFallback ?? this.localFallback,
+        streamError:
+            identical(streamError, _keep) ? this.streamError : streamError,
         finished: finished ?? this.finished,
         segments: segments ?? this.segments,
         nextEpisode: nextEpisode ?? this.nextEpisode,
@@ -306,7 +315,10 @@ class PlayerController extends Notifier<PlayerViewState> {
     final previous = _reporter;
     _reporter = null;
     _emit(_view.copyWith(
-        status: PlayerStatus.loading, error: null, finished: false));
+        status: PlayerStatus.loading,
+        error: null,
+        streamError: null,
+        finished: false));
     // Una nuova apertura chiude la sessione precedente (cambio di traccia in
     // transcodifica).
     await previous?.stop();
@@ -440,6 +452,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     _emit(_view.copyWith(
         status: PlayerStatus.error,
         error: localError,
+        streamError: error,
         transcodingFallback: false));
   }
 

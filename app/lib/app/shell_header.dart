@@ -33,6 +33,19 @@ class _ShellBarScope extends InheritedWidget {
       oldWidget.keyboard != keyboard;
 }
 
+/// Per una cornice senza barra in basso (le pagine senza server): le sue
+/// pagine arrivano fino in fondo anche nel layout stretto.
+class ShellWithoutBottomBar extends InheritedWidget {
+  const ShellWithoutBottomBar({super.key, required super.child});
+
+  static bool of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellWithoutBottomBar>() !=
+      null;
+
+  @override
+  bool updateShouldNotify(ShellWithoutBottomBar oldWidget) => false;
+}
+
 /// Titolo e azione della pagina mostrati nella barra quando la sua testata
 /// è uscita dallo schermo (spec C §9.2).
 @immutable
@@ -88,13 +101,16 @@ class _ShellPageFrameState extends State<ShellPageFrame> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final scope = context.getInheritedWidgetOfExactType<_ShellBarScope>();
+    // La cornice può cambiare sotto la stessa pagina (torna la rete): la barra
+    // nuova va informata.
+    final newBar = scope != null && !identical(scope.scrolled, _barScrolled);
     _barScrolled = scope?.scrolled;
     _barHeader = scope?.header;
     // Dipende dalla rotta: si riesegue quando torna in cima.
     final current = ModalRoute.isCurrentOf(context) ?? true;
     final becameCurrent = current && !_current;
     _current = current;
-    if (becameCurrent) _publish();
+    if (becameCurrent || current && newBar) _publish();
   }
 
   bool _onScroll(ScrollNotification notification) {
@@ -148,7 +164,10 @@ class _ShellPageFrameState extends State<ShellPageFrame> {
               // Nel layout stretto la pagina finisce sopra la barra in basso.
               // (con la tastiera aperta la barra non c'è).
               bottom: compact && !_ShellBarScope.keyboardOf(context)
-                  ? shellBottomBarHeight + MediaQuery.paddingOf(context).bottom
+                  ? (ShellWithoutBottomBar.of(context)
+                          ? 0
+                          : shellBottomBarHeight) +
+                      MediaQuery.paddingOf(context).bottom
                   : 0,
             ),
       child: NotificationListener<ScrollNotification>(

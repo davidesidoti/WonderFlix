@@ -1,8 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../app/error_text.dart';
+import '../app/navigation.dart';
 import '../app/theme.dart';
+import '../core/jellyfin/api_exception.dart';
+import '../features/offline/offline_controller.dart';
 import '../l10n/gen/app_localizations.dart';
 import 'shimmer.dart';
 
@@ -58,7 +63,8 @@ class LoadingView extends StatelessWidget {
       );
 }
 
-/// Errore di caricamento con messaggio localizzato e pulsante "Riprova".
+/// Errore di caricamento con messaggio localizzato e pulsante "Riprova". Se
+/// manca il server e ci sono titoli scaricati, anche "Vai agli scaricati".
 class ErrorView extends StatelessWidget {
   const ErrorView({super.key, required this.error, required this.onRetry});
 
@@ -79,8 +85,28 @@ class ErrorView extends StatelessWidget {
             Text(describeError(l, error), textAlign: TextAlign.center),
             const SizedBox(height: 16),
             OutlinedButton(onPressed: onRetry, child: Text(l.retry)),
+            if (error is ServerUnreachableException) const _OpenDownloaded(),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _OpenDownloaded extends ConsumerWidget {
+  const _OpenDownloaded();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final shown = ref.watch(offlineAvailableProvider) &&
+        ref.watch(offlineControllerProvider
+            .select((state) => state.entries.any((entry) => entry.ready)));
+    if (!shown) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: TextButton(
+        onPressed: () => context.go(downloadedRoute),
+        child: Text(AppLocalizations.of(context).offlineOpen),
       ),
     );
   }

@@ -208,23 +208,29 @@ class _Episode implements Comparable<_Episode> {
   bool sameNumber(_Episode other) =>
       _number != null && _season == other._season && _number == other._number;
 
-  static int _nullsLast<T extends Comparable<Object?>>(T? a, T? b) {
-    if (a == null) return b == null ? 0 : 1;
-    if (b == null) return -1;
-    return a.compareTo(b);
-  }
-
   @override
   int compareTo(_Episode other) {
-    for (final order in [
-      _nullsLast<num>(_season, other._season),
-      _nullsLast<num>(_number, other._number),
-      _nullsLast(item.premiereDate, other.item.premiereDate),
-      item.name.compareTo(other.item.name),
-    ]) {
-      if (order != 0) return order;
-    }
+    final order = compareEpisodes(item, other.item);
     // Un ordine sempre uguale anche senza nessun dato.
-    return entry.id.compareTo(other.entry.id);
+    return order != 0 ? order : entry.id.compareTo(other.entry.id);
   }
+}
+
+int _nullsLast<T extends Comparable<Object?>>(T? a, T? b) {
+  if (a == null) return b == null ? 0 : 1;
+  if (b == null) return -1;
+  return a.compareTo(b);
+}
+
+/// L'ordine degli episodi di una serie: stagione, numero, data, nome.
+int compareEpisodes(JellyfinItem a, JellyfinItem b) {
+  for (final order in [
+    _nullsLast<num>(a.parentIndexNumber, b.parentIndexNumber),
+    _nullsLast<num>(a.indexNumber, b.indexNumber),
+    _nullsLast(a.premiereDate, b.premiereDate),
+    a.name.compareTo(b.name),
+  ]) {
+    if (order != 0) return order;
+  }
+  return 0;
 }

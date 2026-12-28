@@ -12,6 +12,8 @@ import '../../l10n/gen/app_localizations.dart';
 import '../../ui/form_factor.dart';
 import '../../ui/smooth_scroll.dart';
 import '../../ui/staggered_entrance.dart';
+import '../offline/offline_controller.dart';
+import '../offline/ui/offline_settings_section.dart';
 import '../social/social_providers.dart';
 import 'account_settings_section.dart';
 import 'appearance_settings_section.dart';
@@ -42,7 +44,8 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
-  /// Elementi dell'entrata: il titolo, le otto sezioni e il piede.
+  /// Elementi dell'entrata: il titolo, le otto sezioni e il piede. Uno in più
+  /// con gli scaricati.
   static const _sectionCount = 10;
 
   /// Gli id delle sezioni, nell'ordine della pagina.
@@ -52,6 +55,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     'home',
     'playback',
     'subtitles',
+    'offline',
     'app',
     'discord',
     'support',
@@ -224,6 +228,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final push = ref.watch(socialAvailabilityProvider.select((f) => f.push));
     final compact = FormFactor.of(context).compact;
     final desktop = ref.watch(hostPlatformProvider).isDesktop;
+    final offline = ref.watch(offlineAvailableProvider);
+    // Le sezioni dopo gli scaricati entrano un posto più tardi.
+    final shift = offline ? 1 : 0;
     // Le voci della colonna: le stesse sezioni che la pagina mostra.
     _visible = [
       'account',
@@ -231,6 +238,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       'home',
       'playback',
       'subtitles',
+      if (offline) 'offline',
       'app',
       if (desktop) 'discord',
       'support',
@@ -283,7 +291,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         // Nel largo il titolo di ogni sezione ha già 32 px sopra.
         padding: EdgeInsets.fromLTRB(32, compact ? 32 : 0, 32, 32),
         child: StaggerGroup(
-          count: _sectionCount,
+          count: _sectionCount + shift,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -333,8 +341,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 SettingsScope.jellyfin,
                 const LanguageSettingsSection(),
               ),
+              // Solo dove si scarica (spec offline §10).
+              if (offline)
+                section(
+                  6,
+                  'offline',
+                  l.navDownloaded,
+                  SettingsScope.device,
+                  const OfflineSettingsSection(),
+                ),
               section(
-                6,
+                6 + shift,
                 'app',
                 l.settingsSectionApp,
                 SettingsScope.device,
@@ -343,21 +360,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               // Solo su desktop: su web e Android la Rich Presence è spenta.
               if (desktop)
                 section(
-                  7,
+                  7 + shift,
                   'discord',
                   l.settingsDiscord,
                   SettingsScope.device,
                   const DiscordSettingsSection(),
                 ),
               section(
-                8,
+                8 + shift,
                 'support',
                 l.settingsSupport,
                 null,
                 const SupportSection(),
               ),
               StaggerItem(
-                index: 9,
+                index: 9 + shift,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,

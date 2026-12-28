@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 
@@ -12,6 +13,7 @@ import '../../core/jellyfin/json_fields.dart';
 import '../../core/offline/offline_models.dart';
 import '../../core/offline/offline_store.dart';
 import '../../core/offline/offline_transfer.dart';
+import '../../core/offline/transfer_rate.dart';
 import '../../core/platform/host_platform.dart';
 import '../auth/session_controller.dart';
 import '../library/library_providers.dart';
@@ -23,10 +25,18 @@ final _log = Logger('offline');
 
 /// Disco e download di questo dispositivo.
 class OfflineServices {
-  const OfflineServices({required this.store, required this.transfer});
+  const OfflineServices({
+    required this.store,
+    required this.transfer,
+    this.requestNotifications,
+  });
 
   final OfflineStore store;
   final OfflineTransfer transfer;
+
+  /// Chiede il permesso delle notifiche dove serve (Android 13+): senza, il
+  /// download va avanti ma non si vede ad app chiusa.
+  final Future<void> Function()? requestNotifications;
 }
 
 /// `null` dove non si scarica (TV, web, test). Lo sostituisce
@@ -36,9 +46,44 @@ final offlineServicesProvider =
 
 /// Sul telefono si scarica solo con il Wi-Fi, se l'utente non cambia idea
 /// (spec offline §6).
-final offlineWifiOnlyProvider = Provider<bool>((ref) =>
-    ref.watch(hostPlatformProvider) == HostPlatform.android &&
-    (ref.watch(sharedPreferencesProvider).getBool('offline.wifiOnly') ?? true));
+class OfflineWifiOnly extends Notifier<bool> {
+  static const _key = 'offline.wifiOnly';
+
+  @override
+  bool build() =>
+      ref.watch(hostPlatformProvider) == HostPlatform.android &&
+      (ref.watch(sharedPreferencesProvider).getBool(_key) ?? true);
+
+  /// Vale anche per i download già in coda.
+  Future<void> set(bool value) async {
+    if (value == state) return;
+    state = value;
+    await ref.read(sharedPreferencesProvider).setBool(_key, value);
+    if (!ref.mounted) return;
+    await ref.read(offlineControllerProvider.notifier).restartActive();
+  }
+}
+
+final offlineWifiOnlyProvider =
+    NotifierProvider<OfflineWifiOnly, bool>(OfflineWifiOnly.new);
+
+/// Qui si possono tenere titoli scaricati (non sulla TV né nel browser).
+final offlineAvailableProvider = Provider<bool>(
+    (ref) => ref.watch(offlineServicesProvider).value != null);
+
+/// L'utente può scaricare adesso: c'è il server e ne ha il permesso.
+final canDownloadOfflineProvider = Provider<bool>((ref) {
+  if (!ref.watch(offlineAvailableProvider)) return false;
+  final session = ref.watch(sessionControllerProvider);
+  return session is SessionSignedIn && session.user.enableContentDownloading;
+});
+
+/// Il disco dei titoli scaricati; si rilegge quando cambiano i titoli pronti.
+final offlineSpaceProvider = FutureProvider.autoDispose<DiskSpace?>((ref) async {
+  ref.watch(offlineControllerProvider.select((state) => state.library));
+  final services = await ref.watch(offlineServicesProvider.future);
+  return services?.store.space();
+});
 
 final offlinePreparerProvider = Provider<OfflinePreparer>((ref) =>
     OfflinePreparer(
@@ -53,6 +98,7 @@ class OfflineState {
     this.loaded = false,
     this.entries = const [],
     this.library = const EmptyOfflineLibrary(),
+    this.remaining,
   });
 
   /// Letto il disco: prima, un elenco vuoto non vuol dire "niente".
@@ -64,6 +110,13 @@ class OfflineState {
 
   /// Cambia solo quando cambiano i titoli pronti: ogni immagine la osserva.
   final OfflineLibrary library;
+
+  /// Quanto manca al download in corso (uno alla volta), se si sa.
+  final Duration? remaining;
+
+  /// Byte sul disco dei titoli dell'utente, parziali compresi.
+  int get usedBytes =>
+      entries.fold(0, (sum, entry) => sum + entry.receivedBytes);
 
   OfflineEntry? entry(String itemId) {
     final key = jellyfinIdKey(itemId);
@@ -121,14 +174,30 @@ class OfflineController extends Notifier<OfflineState> {
   Future<void>? _loading;
   StreamSubscription<OfflineTransferEvent>? _subscription;
   bool _preparationRunning = false;
+
+  /// Di chi sono i titoli mostrati, anche senza rete.
   String? _userId;
+
+  /// Il client ha il token di [_userId]: solo allora si chiede al server.
+  bool _online = false;
   List<String> _readyIds = const [];
+
+  /// I dati utente di un titolo pronto sono cambiati: [OfflineState.library]
+  /// va rifatta.
+  bool _libraryStale = false;
+
+  /// Finito di leggere il disco, anche se non ci è riuscito.
+  final _read = Completer<void>();
+  TransferRate _rate = TransferRate();
+  String? _rateId;
+  bool _askedNotifications = false;
 
   @override
   OfflineState build() {
     ref.listen(sessionControllerProvider, (_, session) => _onSession(session));
     final session = ref.read(sessionControllerProvider);
-    _userId = session is SessionSignedIn ? session.user.id : null;
+    _userId = session.userId;
+    _online = session is SessionSignedIn;
     ref.onDispose(() {
       unawaited(_subscription?.cancel());
       _networkRetry?.cancel();
@@ -168,6 +237,7 @@ class OfflineController extends Notifier<OfflineState> {
             }
           }
           _publish(loaded: true);
+          _read.complete();
           // Interrotti dalla chiusura dell'app, non dall'utente: ripartono.
           for (final id in _entries.keys.toList()) {
             final entry = _entries[id];
@@ -180,8 +250,13 @@ class OfflineController extends Notifier<OfflineState> {
           }
           await _resumeFailed(OfflineFailure.network);
           unawaited(_prepareNext());
+          unawaited(_refreshUserData());
         } on Object catch (error) {
           _log.warning('titoli scaricati non letti: ${error.runtimeType}');
+          // Senza disco non c'è niente da mostrare, ma non si aspetta oltre.
+          if (!_read.isCompleted) _publish(loaded: true);
+        } finally {
+          if (!_read.isCompleted) _read.complete();
         }
       }();
 
@@ -208,7 +283,7 @@ class OfflineController extends Notifier<OfflineState> {
     if (await services.store.videoIntact(entry)) {
       return _finish(entry);
     }
-    if (_isCurrentUser(entry)) {
+    if (_canTransfer(entry)) {
       await _transfer(entry);
     } else {
       await _update(
@@ -222,14 +297,19 @@ class OfflineController extends Notifier<OfflineState> {
         jellyfinIdKey(entry.userId) == jellyfinIdKey(userId);
   }
 
+  /// Dell'utente attuale, con il suo token nel client.
+  bool _canTransfer(OfflineEntry entry) => _online && _isCurrentUser(entry);
+
   void _onSession(SessionState session) {
-    final userId = session is SessionSignedIn ? session.user.id : null;
-    if (userId == _userId) return;
+    final userId = session.userId;
+    final online = session is SessionSignedIn;
+    if (userId == _userId && online == _online) return;
     _userId = userId;
+    _online = online;
     // Non si fa aspettare il profilo nuovo per i tentativi di quello vecchio.
     _wake();
     _publish();
-    if (userId != null) unawaited(_resumeAfterLogin());
+    if (online) unawaited(_resumeAfterLogin());
   }
 
   /// Dopo un accesso ripartono i titoli fermi per il token scaduto o per la
@@ -243,7 +323,7 @@ class OfflineController extends Notifier<OfflineState> {
       // Riletta a ogni giro: intanto l'utente può averla fermata o tolta.
       final entry = _entries[id];
       if (entry != null &&
-          _isCurrentUser(entry) &&
+          _canTransfer(entry) &&
           entry.prepared &&
           _isActive(entry.status)) {
         await _transfer(entry);
@@ -252,6 +332,64 @@ class OfflineController extends Notifier<OfflineState> {
     await _resumeFailed(OfflineFailure.unauthorized);
     await _resumeFailed(OfflineFailure.network);
     unawaited(_prepareNext());
+    unawaited(_refreshUserData());
+  }
+
+  /// Rilegge punto di ripresa e "visto" dei titoli pronti: senza rete valgono
+  /// questi, e intanto si può aver guardato su un altro dispositivo.
+  Future<void> _refreshUserData() async {
+    final userId = _userId;
+    final ids = [
+      for (final entry in _entries.values)
+        if (entry.ready && _canTransfer(entry)) entry.itemId,
+    ];
+    if (userId == null || ids.isEmpty) return;
+    try {
+      final items = await ref.read(libraryApiProvider).itemsByIds(userId, ids);
+      if (!ref.mounted || _userId != userId) return;
+      for (final item in items) {
+        await rememberUserData(userId, item.id, item.userData);
+      }
+    } on Object catch (error) {
+      _log.info('dati utente dei titoli non riletti: ${error.runtimeType}');
+    }
+  }
+
+  /// Salva con il titolo i dati utente che ha il server.
+  Future<void> rememberUserData(
+      String userId, String itemId, UserItemData data) async {
+    unawaited(_load());
+    await _read.future;
+    await _update(offlineId(userId, itemId), (current) {
+      final json = data.toJson();
+      if (mapEquals(json, current.item.userData.toJson())) return current;
+      if (current.ready) _libraryStale = true;
+      return current.copyWith(itemJson: {...current.itemJson, 'UserData': json});
+    });
+  }
+
+  /// [userId] ha dei titoli da guardare senza rete.
+  Future<bool> hasReady(String userId) async {
+    unawaited(_load());
+    await _read.future;
+    return _of(userId).any((entry) => entry.ready);
+  }
+
+  /// Quanti titoli ha [userId] su questo dispositivo, anche in corso, e
+  /// quanto occupano: si dice prima di togliere il profilo.
+  Future<({int count, int bytes})> summary(String userId) async {
+    unawaited(_load());
+    await _read.future;
+    final entries = _of(userId);
+    return (
+      count: entries.length,
+      bytes: entries.fold(0, (sum, entry) => sum + entry.receivedBytes),
+    );
+  }
+
+  Iterable<OfflineEntry> _of(String userId) {
+    final key = jellyfinIdKey(userId);
+    return _entries.values.where((entry) => jellyfinIdKey(entry.userId) == key);
   }
 
   /// Rimette in coda i titoli dell'utente attuale fermi per [failure].
@@ -259,7 +397,7 @@ class OfflineController extends Notifier<OfflineState> {
     for (final id in _entries.keys.toList()) {
       final entry = _entries[id];
       if (entry != null &&
-          _isCurrentUser(entry) &&
+          _canTransfer(entry) &&
           entry.status == OfflineStatus.failed &&
           entry.failure == failure) {
         await resume(entry.itemId);
@@ -285,6 +423,10 @@ class OfflineController extends Notifier<OfflineState> {
     final services = _services;
     final userId = _userId;
     if (services == null || userId == null) return;
+    if (!_askedNotifications) {
+      _askedNotifications = true;
+      unawaited(services.requestNotifications?.call());
+    }
     for (final item in items) {
       if (item.kind != ItemKind.movie && item.kind != ItemKind.episode) {
         throw ArgumentError.value(item.kind, 'items', 'non è un video');
@@ -345,6 +487,39 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
+  /// Ferma tutti i download dell'utente, in corso e in coda.
+  Future<void> pauseAll() async {
+    // Dall'ultimo: fermando prima quello in corso partirebbe il successivo.
+    for (final entry in _currentEntries().reversed) {
+      await pause(entry.itemId);
+    }
+  }
+
+  /// Fa ripartire quelli in pausa, nell'ordine in cui erano stati aggiunti.
+  Future<void> resumeAll() async {
+    for (final entry in _currentEntries()) {
+      if (entry.status == OfflineStatus.paused) await resume(entry.itemId);
+    }
+  }
+
+  /// Rimette in coda i download attivi con le impostazioni di adesso.
+  Future<void> restartActive() async {
+    await _load();
+    final active = [
+      for (final entry in _currentEntries())
+        if (entry.prepared && _isActive(entry.status)) entry,
+    ];
+    for (final entry in active.reversed) {
+      await pause(entry.itemId);
+    }
+    for (final entry in active) {
+      await resume(entry.itemId);
+    }
+  }
+
+  List<OfflineEntry> _currentEntries() =>
+      [for (final entry in _entries.values) if (_isCurrentUser(entry)) entry];
+
   Future<void> resume(String itemId) async {
     final entry = _current(itemId);
     if (entry == null || entry.ready) return;
@@ -356,7 +531,8 @@ class OfflineController extends Notifier<OfflineState> {
                 current.failure == OfflineFailure.notFound
             ? current.unprepared()
             : current.copyWith(status: OfflineStatus.queued, failure: null));
-    if (next == null) return;
+    // Senza server resta in coda fino al ritorno della rete.
+    if (next == null || !_online) return;
     if (next.prepared) {
       await _transfer(next);
     } else {
@@ -440,7 +616,7 @@ class OfflineController extends Notifier<OfflineState> {
             .where((entry) =>
                 entry.status == OfflineStatus.queued &&
                 !entry.prepared &&
-                _isCurrentUser(entry))
+                _canTransfer(entry))
             .firstOrNull;
         if (entry == null) return;
         final done = Completer<void>();
@@ -502,7 +678,7 @@ class OfflineController extends Notifier<OfflineState> {
   bool _wanted(OfflineEntry entry) =>
       ref.mounted &&
       _entries[entry.id]?.status == OfflineStatus.queued &&
-      _isCurrentUser(entry);
+      _canTransfer(entry);
 
   /// I dati del titolo e i file salvati; `null` se nel frattempo non serve
   /// più.
@@ -515,6 +691,11 @@ class OfflineController extends Notifier<OfflineState> {
             .read(offlinePreparerProvider)
             .prepare(entry.userId, entry.itemId);
         if (!_wanted(entry)) return null;
+        // Anche se non ci sta: si dice quanto serve.
+        await _update(
+            entry.id,
+            (current) =>
+                current.copyWith(totalBytes: preparation.totalBytes));
         await _checkSpace(preparation.totalBytes);
         final assets = await _saveAssets(entry, preparation);
         return assets == null ? null : (preparation, assets);
@@ -532,17 +713,21 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
-  /// Conta anche quello che gli altri titoli in coda devono ancora scaricare.
-  Future<void> _checkSpace(int bytes) async {
-    final free = await _services!.store.freeBytes();
-    if (free == null) return;
+  /// Quanto spazio libero serve per scaricare altri [bytes]: conta anche
+  /// quello che i titoli già aggiunti devono ancora scaricare e il margine.
+  int spaceNeeded(int bytes) {
     var reserved = 0;
     for (final entry in _entries.values) {
       if (entry.prepared && !entry.ready) {
         reserved += max(0, entry.totalBytes - entry.receivedBytes);
       }
     }
-    if (free < bytes + reserved + spareBytes) {
+    return bytes + reserved + spareBytes;
+  }
+
+  Future<void> _checkSpace(int bytes) async {
+    final free = (await _services!.store.space())?.free;
+    if (free != null && free < spaceNeeded(bytes)) {
       throw const OfflinePreparationException(OfflineFailure.noSpace);
     }
   }
@@ -613,6 +798,8 @@ class OfflineController extends Notifier<OfflineState> {
       case OfflineTransferProgress(:final receivedBytes):
         // Solo in memoria: su disco basta il valore dei cambi di stato.
         _entries[entry.id] = entry.copyWith(receivedBytes: receivedBytes);
+        if (_rateId != entry.id) _resetRate(entry.id);
+        _rate.add(clock.now(), receivedBytes);
         if (_isCurrentUser(entry)) _publish();
       case OfflineTransferQueued():
         unawaited(_update(
@@ -622,6 +809,7 @@ class OfflineController extends Notifier<OfflineState> {
                 : current.copyWith(
                     status: OfflineStatus.queued, failure: null)));
       case OfflineTransferStarted():
+        _resetRate(entry.id);
         unawaited(_update(
             entry.id,
             (current) => current.copyWith(
@@ -649,12 +837,12 @@ class OfflineController extends Notifier<OfflineState> {
     switch (failure) {
       case OfflineFailure.network:
         _retryNetworkLater();
-      case OfflineFailure.unauthorized when _isCurrentUser(entry):
+      case OfflineFailure.unauthorized when _canTransfer(entry):
         // Partito con il token di prima, mentre l'utente rientrava.
         final current =
             ref.read(offlinePreparerProvider).downloadHeaders['Authorization'];
         if (current != _sentHeaders[entry.id]) await resume(entry.itemId);
-      case OfflineFailure.changed when _isCurrentUser(entry):
+      case OfflineFailure.changed when _canTransfer(entry):
         if (_repreparedOnce.add(entry.id)) await resume(entry.itemId);
       default:
         break;
@@ -700,6 +888,20 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
+  void _resetRate(String id) {
+    _rateId = id;
+    _rate = TransferRate();
+  }
+
+  Duration? _remaining() {
+    final entry = _entries[_rateId];
+    return entry == null ||
+            entry.status != OfflineStatus.running ||
+            !_isCurrentUser(entry)
+        ? null
+        : _rate.remaining(entry.totalBytes);
+  }
+
   void _publish({bool? loaded}) {
     if (!ref.mounted) return;
     final entries = [
@@ -708,8 +910,9 @@ class OfflineController extends Notifier<OfflineState> {
     ];
     final ready = [for (final entry in entries) if (entry.ready) entry.id];
     var library = state.library;
-    if (!_sameIds(ready, _readyIds)) {
+    if (_libraryStale || !_sameIds(ready, _readyIds)) {
       _readyIds = ready;
+      _libraryStale = false;
       final store = _services?.store;
       library = ready.isEmpty || store == null
           ? const EmptyOfflineLibrary()
@@ -720,6 +923,7 @@ class OfflineController extends Notifier<OfflineState> {
       loaded: loaded ?? state.loaded,
       entries: List.unmodifiable(entries),
       library: library,
+      remaining: _remaining(),
     );
   }
 

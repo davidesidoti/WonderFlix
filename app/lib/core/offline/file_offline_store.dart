@@ -12,11 +12,11 @@ final _log = Logger('offline');
 
 /// [OfflineStore] su cartelle vere (Android, Windows, Linux).
 class FileOfflineStore implements OfflineStore {
-  FileOfflineStore(this.root, {Future<int?> Function(String path)? freeSpace})
-      : _freeSpace = freeSpace;
+  FileOfflineStore(this.root, {Future<DiskSpace?> Function(String path)? diskSpace})
+      : _diskSpace = diskSpace;
 
   final Directory root;
-  final Future<int?> Function(String path)? _freeSpace;
+  final Future<DiskSpace?> Function(String path)? _diskSpace;
 
   static const _entryName = 'entry.json';
 
@@ -209,14 +209,14 @@ class FileOfflineStore implements OfflineStore {
   }
 
   @override
-  Future<int?> freeBytes() async {
-    final freeSpace = _freeSpace;
-    if (freeSpace == null) return null;
+  Future<DiskSpace?> space() async {
+    final diskSpace = _diskSpace;
+    if (diskSpace == null) return null;
     try {
       await root.create(recursive: true);
-      return await freeSpace(root.path);
+      return await diskSpace(root.path);
     } on Object catch (error) {
-      _log.warning('spazio libero non letto: ${error.runtimeType}');
+      _log.warning('spazio del disco non letto: ${error.runtimeType}');
       return null;
     }
   }

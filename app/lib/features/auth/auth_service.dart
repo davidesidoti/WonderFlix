@@ -48,8 +48,11 @@ UnreachableReason unreachableReasonOf(ApiException error) => switch (error) {
 
 final class RestoreServerUnreachable extends RestoreResult {
   const RestoreServerUnreachable(
-      [this.reason = UnreachableReason.notResponding]);
+      [this.reason = UnreachableReason.notResponding, this.userId]);
   final UnreachableReason reason;
+
+  /// Il profilo che si stava aprendo.
+  final String? userId;
 }
 
 /// Più profili salvati: si sceglie in "Chi guarda?" (spec K §9.3).
@@ -176,7 +179,8 @@ class AuthService {
     } on ApiException catch (error) {
       if (generation != _generation) return superseded();
       _deactivate();
-      return RestoreServerUnreachable(unreachableReasonOf(error));
+      return RestoreServerUnreachable(
+          unreachableReasonOf(error), profile.userId);
     }
   }
 

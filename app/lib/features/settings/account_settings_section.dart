@@ -14,6 +14,7 @@ import '../account/authorize_device_dialog.dart';
 import '../account/change_password_dialog.dart';
 import '../auth/session_controller.dart';
 import '../invites/invite_labels.dart';
+import '../offline/ui/offline_actions.dart';
 import '../profiles/profile_switch.dart';
 import '../social/social_providers.dart';
 import 'account_card.dart';
@@ -114,9 +115,7 @@ class AccountSettingsSection extends ConsumerWidget {
         Align(
           alignment: Alignment.centerLeft,
           child: _LogoutButton(
-            onPressed: () => unawaited(
-              ref.read(sessionControllerProvider.notifier).logout(),
-            ),
+            onPressed: () => unawaited(confirmLogout(context, ref)),
           ),
         ),
       ],

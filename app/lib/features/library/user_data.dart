@@ -14,8 +14,7 @@ class UserDataOverrides extends Notifier<Map<String, UserItemData>> {
   @override
   Map<String, UserItemData> build() {
     // Si azzera quando cambia l'utente.
-    ref.watch(sessionControllerProvider
-        .select((s) => s is SessionSignedIn ? s.user.id : null));
+    ref.watch(sessionControllerProvider.select((s) => s.userId));
     return const {};
   }
 

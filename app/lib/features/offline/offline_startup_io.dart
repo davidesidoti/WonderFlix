@@ -44,8 +44,9 @@ List<Override> offlineOverrides({HostPlatform? platform}) {
         ref.onDispose(transfer.dispose);
         return OfflineServices(
           store: FileOfflineStore(Directory('$support/offline'),
-              freeSpace: freeSpaceOnAndroid),
+              diskSpace: diskSpaceOnAndroid),
           transfer: transfer,
+          requestNotifications: transfer.requestNotifications,
         );
       }
       final transfer = DioOfflineTransfer(platform: host);
@@ -54,7 +55,7 @@ List<Override> offlineOverrides({HostPlatform? platform}) {
         store: FileOfflineStore(
             Directory(offlineRootPath(
                 env: environment(), platform: host, profile: devProfile())),
-            freeSpace: (path) => freeSpaceAt(path, platform: host)),
+            diskSpace: (path) => diskSpaceAt(path, platform: host)),
         transfer: transfer,
       );
     }),

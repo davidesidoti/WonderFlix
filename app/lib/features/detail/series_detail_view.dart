@@ -26,6 +26,9 @@ import '../home/resume_removal.dart';
 import '../library/item_labels.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
+import '../offline/offline_controller.dart';
+import '../offline/ui/offline_button.dart';
+import '../offline/ui/offline_download_dialog.dart';
 import '../playback/play_launcher.dart';
 import '../ratings/friend_ratings_row.dart';
 import '../ratings/rate_panel.dart';
@@ -211,6 +214,18 @@ class _SeriesDetailViewState extends ConsumerState<SeriesDetailView> {
                                         ),
                                       ),
                                     ),
+                                    if (ref.watch(canDownloadOfflineProvider))
+                                      (
+                                        label: l.offlineDownloadSeason,
+                                        icon: LucideIcons.arrowDownToLine,
+                                        onSelected: () => unawaited(
+                                          showOfflineDownloadDialog(
+                                            context,
+                                            series: series,
+                                            season: season,
+                                          ),
+                                        ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -524,6 +539,8 @@ class EpisodeTile extends ConsumerWidget {
           ),
         ),
       ),
+      if (!tv && ref.watch(offlineButtonVisibleProvider(episode.id)))
+        OfflineButton(item: episode),
       // Il bottone sta dentro l'InkWell, ma il tocco non ne attiva l'onTap:
       // vince il riconoscitore del bottone nell'arena.
       ItemActionsButton(

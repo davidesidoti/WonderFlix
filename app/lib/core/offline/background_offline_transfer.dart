@@ -82,6 +82,9 @@ abstract class BackgroundDownloads {
     required void Function(TaskProgressUpdate update) onProgress,
   });
 
+  /// Chiede il permesso delle notifiche, se manca (Android 13+). Non lancia.
+  Future<void> requestNotifications();
+
   /// Consegna gli eventi arrivati ad app chiusa.
   Future<void> deliverMissed();
 
@@ -152,6 +155,9 @@ class BackgroundOfflineTransfer implements OfflineTransfer {
   final int unsureBytes;
   final BackgroundDownloads _downloads;
   final OfflineProbe _probe;
+
+  /// Senza, i download vanno avanti lo stesso ma non si vedono ad app chiusa.
+  Future<void> requestNotifications() => _downloads.requestNotifications();
 
   final _events = StreamController<OfflineTransferEvent>.broadcast();
   Future<void>? _started;
@@ -1175,6 +1181,19 @@ class PackageBackgroundDownloads implements BackgroundDownloads {
   /// Lo stesso database nativo che usa [FileDownloader], che non dà accesso ai
   /// dati di ripresa.
   final _storage = NativePersistentStorage();
+
+  @override
+  Future<void> requestNotifications() async {
+    try {
+      final permissions = _downloader.permissions;
+      const type = PermissionType.notifications;
+      if (await permissions.status(type) != PermissionStatus.granted) {
+        await permissions.request(type);
+      }
+    } on Object catch (error) {
+      _log.info('permesso delle notifiche: ${error.runtimeType}');
+    }
+  }
 
   @override
   Future<void> start({

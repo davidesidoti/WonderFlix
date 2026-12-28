@@ -26,6 +26,10 @@ import '../features/invites/invite_screen.dart';
 import '../features/match/match_screen.dart';
 import '../features/mylist/my_list_screen.dart';
 import '../features/mylist/my_list_view.dart';
+import '../features/offline/ui/downloaded_screen.dart';
+import '../features/offline/ui/downloaded_series_screen.dart';
+import '../features/offline/ui/offline_settings_screen.dart';
+import '../features/offline/ui/offline_shell.dart';
 import '../features/person/person_screen.dart';
 import '../features/player/player_screen.dart';
 import '../features/profiles/profiles_screen.dart';
@@ -54,6 +58,12 @@ const _entryRoutes = {'/splash', '/login', '/unreachable', '/profiles'};
 bool _isInvitePath(String path) =>
     path == '/invite' || path.startsWith('/invite/');
 
+/// Le pagine che funzionano senza server (spec offline §8).
+bool _worksOffline(String path) =>
+    path == downloadedRoute ||
+    path.startsWith('$downloadedRoute/') ||
+    path.startsWith('/play/');
+
 /// Dove deve stare l'utente in base allo stato di sessione.
 /// `null` = la posizione attuale va bene. La pagina dell'avvio (es. dal tocco
 /// su una notifica ad app chiusa) passa per le schermate di ingresso in
@@ -76,6 +86,7 @@ String? sessionRedirect(SessionState session, String location) {
     SessionSignedOut() => goTo('/login'),
     SessionUnreachable() => goTo('/unreachable'),
     SessionChoosingProfile() => goTo('/profiles'),
+    SessionOffline() => _worksOffline(uri.path) ? null : downloadedRoute,
     SessionSignedIn() => entry ? from ?? '/home' : null,
   };
 }
@@ -89,6 +100,7 @@ const _tvExcluded = {'/calendar', '/admin', '/friends', '/inbox'};
 String? tvRedirect(String path, {bool? tv}) {
   if (!(tv ?? isAndroidTv)) return null;
   return _tvExcluded.contains(path) ||
+          path.startsWith(downloadedRoute) ||
           path.startsWith('/match/') ||
           _isInvitePath(path)
       ? '/home'
@@ -162,6 +174,36 @@ Widget appShellBuilder(
     FormFactor.of(context).tv
         ? TvShell(child: child)
         : AppShell(location: state.uri.path, child: child);
+
+/// La struttura delle pagine secondo la sessione. Uscendo dal profilo resta
+/// quella che c'è finché la pagina non è sfumata via.
+class _SessionShell extends ConsumerStatefulWidget {
+  const _SessionShell({required this.state, required this.child});
+
+  final GoRouterState state;
+  final Widget child;
+
+  @override
+  ConsumerState<_SessionShell> createState() => _SessionShellState();
+}
+
+class _SessionShellState extends ConsumerState<_SessionShell> {
+  bool _offline = false;
+
+  @override
+  Widget build(BuildContext context) {
+    _offline = ref.watch(sessionControllerProvider.select((session) =>
+            switch (session) {
+              SessionOffline() => true,
+              SessionSignedIn() => false,
+              _ => null,
+            })) ??
+        _offline;
+    return _offline
+        ? OfflineShell(location: widget.state.uri.path, child: widget.child)
+        : appShellBuilder(context, widget.state, widget.child);
+  }
+}
 
 final routerProvider = Provider<GoRouter>((ref) {
   final session = ValueNotifier<SessionState>(ref.read(sessionControllerProvider));
@@ -249,7 +291,8 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
       ),
       ShellRoute(
-        builder: appShellBuilder,
+        builder: (context, state, child) =>
+            _SessionShell(state: state, child: child),
         routes: [
           GoRoute(
               path: '/home',
@@ -336,6 +379,27 @@ final routerProvider = Provider<GoRouter>((ref) {
                   SettingsScreen(
                       section: state.uri.queryParameters['section']),
                   underBar: true)),
+          GoRoute(
+              path: downloadedRoute,
+              pageBuilder: (context, state) => shellPage(
+                  context, state, const DownloadedScreen(),
+                  underBar: true),
+              routes: [
+                GoRoute(
+                    path: 'settings',
+                    pageBuilder: (context, state) => shellPage(
+                        context, state, const OfflineSettingsScreen(),
+                        underBar: true)),
+                GoRoute(
+                    path: 'series/:id',
+                    pageBuilder: (context, state) => shellPage(
+                        context,
+                        state,
+                        DownloadedSeriesScreen(
+                            key: ValueKey(state.pathParameters['id']),
+                            seriesId: state.pathParameters['id']!),
+                        underBar: true)),
+              ]),
           GoRoute(
               path: '/admin',
               // Senza chiave: cambiando scheda la pagina resta la stessa

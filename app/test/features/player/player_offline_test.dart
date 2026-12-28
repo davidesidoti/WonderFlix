@@ -283,12 +283,14 @@ void main() {
       final (controller, view) = await start();
       expect(view().status, PlayerStatus.error);
       expect(view().error, isA<EngineOpenException>());
+      expect(view().streamError, isA<ServerUnreachableException>());
       expect(view().localFallback, isFalse);
 
       await controller.retry();
       expect(engine.opened.last.url, _video);
       expect(view().status, PlayerStatus.ready);
       expect(view().error, isNull);
+      expect(view().streamError, isNull);
       expect(view().localFallback, isFalse);
     });
 

@@ -9,6 +9,16 @@ import '../core/trailers/trailers_api.dart';
 import '../features/library/library_providers.dart';
 import 'hero_launch.dart';
 
+/// La pagina dei titoli scaricati (spec offline §10).
+const downloadedRoute = '/downloaded';
+
+/// Gli episodi scaricati della serie [seriesId].
+String downloadedSeriesRoute(String seriesId) =>
+    '$downloadedRoute/series/$seriesId';
+
+/// Le impostazioni che valgono anche senza server.
+const offlineSettingsRoute = '$downloadedRoute/settings';
+
 /// Percorso della pagina della saga [collectionId] (spec K §8.2).
 String collectionRoute(String collectionId) => '/collection/$collectionId';
 

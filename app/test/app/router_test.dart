@@ -19,6 +19,7 @@ import '../support/fake_session_controller.dart';
 import '../support/home_fakes.dart';
 import '../support/invite_fakes.dart';
 import '../support/library_fakes.dart';
+import '../support/profile_fakes.dart';
 import '../support/pump_app.dart';
 import '../support/test_data.dart';
 import '../support/watch_party_fakes.dart';
@@ -72,6 +73,24 @@ void main() {
   test('non autenticato: tutto porta al login', () {
     expect(sessionRedirect(const SessionSignedOut(), '/home'), '/login');
     expect(sessionRedirect(const SessionSignedOut(), '/login'), isNull);
+  });
+
+  test('senza server ma con dei titoli scaricati: solo quelli e il player', () {
+    final offline = SessionOffline(testProfile());
+    for (final path in ['/splash', '/home', '/settings', '/unreachable']) {
+      expect(sessionRedirect(offline, path), '/downloaded', reason: path);
+    }
+    for (final path in [
+      '/downloaded',
+      '/downloaded/settings',
+      '/downloaded/series/s1',
+      '/play/m1?start=1000',
+    ]) {
+      expect(sessionRedirect(offline, path), isNull, reason: path);
+      // Al ritorno della rete si resta dove si è: un video non si ferma.
+      expect(sessionRedirect(signedIn, path), isNull, reason: path);
+    }
+    expect(tvRedirect('/downloaded', tv: true), '/home');
   });
 
   test('server irraggiungibile: schermata dedicata', () {

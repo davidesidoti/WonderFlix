@@ -11,12 +11,16 @@ import 'package:wonderflix/core/jellyfin/auth_models.dart';
 import 'package:wonderflix/core/jellyfin/jellyfin_http.dart';
 import 'package:wonderflix/core/jellyfin/json_fields.dart';
 import 'package:wonderflix/core/jellyfin/user_image_api.dart';
+import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/core/storage/profile_store.dart';
 import 'package:wonderflix/features/auth/auth_service.dart';
 import 'package:wonderflix/features/auth/profiles_state.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
+import 'package:wonderflix/features/offline/offline_controller.dart';
+import 'package:wonderflix/features/player/player_active.dart';
 
 import '../../support/fake_adapter.dart';
+import '../../support/offline_fakes.dart';
 import '../../support/profile_fakes.dart';
 import '../../support/test_data.dart';
 
@@ -777,6 +781,107 @@ void main() {
 
       expect(await controller().setProfileImage('u9', image: upload), isNull);
       expect(adapter.requests, isEmpty);
+    });
+  });
+
+  group('titoli scaricati senza server', () {
+    late FakeOfflineStore store;
+    late FakeOfflineTransfer transfer;
+    const unreachable =
+        RestoreServerUnreachable(UnreachableReason.offline, 'u1');
+
+    setUp(() {
+      store = FakeOfflineStore()
+        ..entries['u1/m1'] =
+            testOfflineEntry(status: OfflineStatus.ready, itemId: 'm1')
+        ..intact.add('u1/m1');
+      transfer = FakeOfflineTransfer();
+      when(() => auth.book).thenReturn(twoProfiles);
+      when(() => auth.restore()).thenAnswer((_) async => unreachable);
+      container = ProviderContainer.test(
+        overrides: [
+          authServiceProvider.overrideWithValue(auth),
+          jellyfinHttpProvider.overrideWithValue(http),
+          sharedPreferencesProvider.overrideWithValue(prefs),
+          offlineServicesProvider.overrideWith((ref) async =>
+              OfflineServices(store: store, transfer: transfer)),
+        ],
+        retry: (_, _) => null,
+      );
+    });
+
+    test('si apre su quelli, con le preferenze del profilo', () async {
+      await controller().restore();
+      expect(state().userId, 'u1');
+      expect(state(), isA<SessionOffline>());
+      expect(profiles().activeUserId, isNull);
+      expect(profiles().preferenceUserId, 'u1');
+    });
+
+    test('un profilo senza titoli pronti resta sull\'irraggiungibile',
+        () async {
+      when(() => auth.openProfile('u2')).thenAnswer((_) async =>
+          const RestoreServerUnreachable(UnreachableReason.starting, 'u2'));
+      await controller().openProfile('u2');
+      expect(
+          state(),
+          isA<SessionUnreachable>()
+              .having((s) => s.retryUserId, 'retryUserId', 'u2')
+              .having((s) => s.reason, 'reason', UnreachableReason.starting));
+    });
+
+    test('riprova: finché manca lo stato è lo stesso, poi si entra', () async {
+      await controller().restore();
+      final before = state();
+      when(() => auth.openProfile('u1')).thenAnswer((_) async => unreachable);
+      await controller().retryOnline();
+      expect(state(), same(before));
+
+      when(() => auth.openProfile('u1')).thenAnswer((_) async {
+        active = 'u1';
+        return const RestoredSession(testUser);
+      });
+      await controller().retryOnline();
+      expect(state(), isA<SessionSignedIn>());
+      expect(profiles().offlineUserId, isNull);
+    });
+
+    test('mentre si guarda un video non si riprova', () async {
+      await controller().restore();
+      container.listen(playerActiveProvider, (_, _) {});
+      container.read(playerActiveProvider.notifier).enter();
+      await pumpEventQueue();
+      await controller().retryOnline();
+      verifyNever(() => auth.openProfile(any()));
+    });
+
+    test('un profilo scaduto durante un video non lo chiude', () async {
+      await controller().restore();
+      container.listen(playerActiveProvider, (_, _) {});
+      when(() => auth.openProfile('u1')).thenAnswer((_) async {
+        container.read(playerActiveProvider.notifier).enter();
+        await pumpEventQueue();
+        return const StoredSessionExpired('u1');
+      });
+      await controller().retryOnline();
+      expect(state(), isA<SessionOffline>());
+    });
+
+    test('uscendo si cancellano; quelli degli altri restano', () async {
+      store.entries['u2/m1'] = testOfflineEntry(
+          status: OfflineStatus.ready, itemId: 'm1', userId: 'u2');
+      store.intact.add('u2/m1');
+      signIn(testUser);
+      when(() => auth.logout()).thenAnswer((_) async {
+        active = null;
+        return 'u1';
+      });
+      await controller().logout();
+      expect(store.entries.keys, ['u2/m1']);
+
+      when(() => auth.removeProfile('u2')).thenAnswer((_) async {});
+      await controller().removeProfile('u2');
+      expect(store.entries, isEmpty);
     });
   });
 }

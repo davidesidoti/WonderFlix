@@ -5,11 +5,12 @@ import '../../core/jellyfin/image_urls.dart';
 import '../../core/jellyfin/library_api.dart';
 import '../auth/session_controller.dart';
 
-/// Id dell'utente autenticato. Da usare solo dentro provider asincroni:
-/// senza sessione lancia, e l'errore finisce nell'`AsyncValue`.
+/// Id dell'utente autenticato, o di chi guarda i titoli scaricati senza rete.
+/// Da usare solo dentro provider asincroni: senza sessione lancia, e l'errore
+/// finisce nell'`AsyncValue`.
 final currentUserIdProvider = Provider<String>((ref) {
-  final session = ref.watch(sessionControllerProvider);
-  if (session is SessionSignedIn) return session.user.id;
+  final userId = ref.watch(sessionControllerProvider).userId;
+  if (userId != null) return userId;
   throw StateError('Nessun utente autenticato');
 });
 

@@ -13,6 +13,7 @@ String settingsSectionLabel(AppLocalizations l, String id) => switch (id) {
   'home' => l.settingsHome,
   'playback' => l.settingsSectionPlayback,
   'subtitles' => l.settingsSectionSubtitles,
+  'offline' => l.navDownloaded,
   'app' => l.settingsSectionApp,
   'discord' => l.settingsDiscord,
   _ => l.settingsSupport,
@@ -24,6 +25,7 @@ IconData _icon(String id) => switch (id) {
   'home' => LucideIcons.house,
   'playback' => LucideIcons.play,
   'subtitles' => LucideIcons.captions,
+  'offline' => LucideIcons.arrowDownToLine,
   'app' => LucideIcons.slidersHorizontal,
   'discord' => LucideIcons.messageCircle,
   _ => LucideIcons.lifeBuoy,
@@ -32,7 +34,7 @@ IconData _icon(String id) => switch (id) {
 /// Il gruppo di una sezione: tra gruppi diversi la colonna mette un filo.
 int _group(String id) => switch (id) {
   'account' || 'notifications' || 'home' => 0,
-  'playback' || 'subtitles' => 1,
+  'playback' || 'subtitles' || 'offline' => 1,
   _ => 2,
 };
 

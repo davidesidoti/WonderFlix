@@ -9,6 +9,7 @@ import '../../app/motion.dart';
 import '../../app/shell_bottom_bar.dart';
 import '../../core/platform/host_platform.dart';
 import '../../ui/form_factor.dart';
+import '../auth/session_controller.dart';
 import '../player/player_active.dart';
 import 'mandatory_update_screen.dart';
 import 'release_info.dart';
@@ -21,7 +22,9 @@ final updateBlockedProvider = Provider<bool>((ref) {
   final update = ref.watch(updateControllerProvider);
   return update.release != null &&
       update.mandatory &&
-      !ref.watch(playerActiveProvider);
+      !ref.watch(playerActiveProvider) &&
+      // Senza server si guardano i titoli scaricati: niente da aggiornare.
+      ref.watch(sessionControllerProvider.select((s) => s is! SessionOffline));
 });
 
 /// Sopra tutte le schermate (nel `builder` di `MaterialApp.router`): barra

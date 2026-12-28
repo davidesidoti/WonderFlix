@@ -88,6 +88,17 @@ class UserItemData {
   final DateTime? lastPlayedDate;
   final int playCount;
 
+  /// Come nella risposta di Jellyfin: li tiene un titolo scaricato.
+  Map<String, dynamic> toJson() => {
+        'Played': played,
+        'IsFavorite': isFavorite,
+        'PlaybackPositionTicks': playbackPositionTicks,
+        'PlayedPercentage': ?playedPercentage,
+        'UnplayedItemCount': ?unplayedItemCount,
+        'LastPlayedDate': ?lastPlayedDate?.toUtc().toIso8601String(),
+        'PlayCount': playCount,
+      };
+
   Duration get playbackPosition => ticksToDuration(playbackPositionTicks);
 
   /// Avanzamento 0–1; `null` se non iniziato o già visto.

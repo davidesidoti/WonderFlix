@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wonderflix/app/motion.dart';
 import 'package:wonderflix/app/theme.dart';
 import 'package:wonderflix/core/jellyfin/item_models.dart';
+import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/detail/item_actions_menu.dart';
 import 'package:wonderflix/features/detail/item_detail_screen.dart';
 import 'package:wonderflix/features/detail/series_detail_view.dart';
 import 'package:wonderflix/features/home/home_providers.dart';
 import 'package:wonderflix/features/library/library_providers.dart';
+import 'package:wonderflix/features/offline/ui/offline_button.dart';
 import 'package:wonderflix/features/requests/request_seasons.dart';
 import 'package:wonderflix/ui/poster_card.dart';
 import 'package:wonderflix/ui/staggered_entrance.dart';
@@ -19,6 +21,8 @@ import 'package:wonderflix/ui/tv_focusable.dart';
 import '../../support/fake_session_controller.dart';
 import '../../support/home_fakes.dart';
 import '../../support/library_fakes.dart';
+import '../../support/offline_controller_fake.dart';
+import '../../support/offline_fakes.dart';
 import '../../support/pump_app.dart';
 import '../../support/test_data.dart';
 
@@ -624,5 +628,86 @@ void main() {
         .where((button) => button.item.id == 's1');
     expect(header, isNotEmpty);
     expect(header.every((button) => button.extra.isEmpty), isTrue);
+  });
+
+  group('Scarica', () {
+    late FakeOfflineController offline;
+
+    setUp(() {
+      offline = FakeOfflineController([
+        testOfflineEntry(itemId: 'e3', status: OfflineStatus.running),
+      ]);
+      api.seriesEpisodes['s1'] = [
+        ...api.episodesBySeason['se1']!,
+        ...api.episodesBySeason['se2']!,
+      ];
+    });
+
+    Finder ofEpisode(String name) => find.descendant(
+        of: find.widgetWithText(EpisodeTile, name),
+        matching: find.byType(OfflineButton));
+
+    testWidgets('su ogni episodio solo l\'icona, senza chiedere le dimensioni',
+        (tester) async {
+      await pumpSeries(tester, extra: offlineTestOverrides(offline));
+      expect(find.byType(OfflineButton), findsNWidgets(2));
+      expect(api.mediaInfoCalls, isEmpty);
+      await tester.ensureVisible(ofEpisode('Episodio 4'));
+      await tester.tap(ofEpisode('Episodio 4'));
+      await tester.pumpAndSettle();
+      expect(offline.downloads, [
+        ['e4']
+      ]);
+      expect(api.mediaInfoCalls, ['e4'], reason: 'per lo spazio');
+    });
+
+    testWidgets('nella testata: il dialogo sulla stagione mostrata',
+        (tester) async {
+      await pumpSeries(tester,
+          seasonId: 'se2', extra: offlineTestOverrides(offline));
+      await tester.tap(find.byTooltip('Scarica').first);
+      await tester.pumpAndSettle();
+      expect(find.text('Scarica The Last of Us'), findsOneWidget);
+      expect(find.widgetWithText(ChoiceChip, 'Stagione 2'), findsOneWidget);
+      expect(find.text('Scarica 1 episodio'), findsOneWidget);
+    });
+
+    testWidgets('nel ⋯ della stagione', (tester) async {
+      await pumpSeries(tester, extra: offlineTestOverrides(offline));
+      final more = find.byWidgetPredicate(
+          (w) => w is ItemActionsButton && w.item.id == 'se1');
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Scarica la stagione'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(ChoiceChip, 'Stagione 1'), findsOneWidget);
+    });
+
+    testWidgets('telefono a 360 px con i testi al 130%: niente overflow',
+        (tester) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpSeries(tester,
+          surfaceSize: const Size(360, 1600),
+          extra: offlineTestOverrides(offline));
+      expect(tester.takeException(), isNull);
+      expect(find.byType(OfflineButton), findsNWidgets(2));
+      for (final button in find.byType(OfflineButton).evaluate()) {
+        expect(button.size!.shortestSide, greaterThanOrEqualTo(44));
+      }
+    });
+
+    testWidgets('sulla TV niente', (tester) async {
+      await pumpSeries(tester, tv: true, extra: offlineTestOverrides(offline));
+      expect(find.byType(OfflineButton), findsNothing);
+      expect(find.byTooltip('Scarica'), findsNothing);
+    });
+
+    testWidgets('dove non si scarica niente', (tester) async {
+      await pumpSeries(tester);
+      expect(find.byType(OfflineButton), findsNothing);
+      expect(find.byTooltip('Scarica'), findsNothing);
+    });
   });
 }

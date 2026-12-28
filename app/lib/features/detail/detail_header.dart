@@ -24,6 +24,9 @@ import '../home/resume_removal.dart';
 import '../library/item_labels.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
+import '../offline/offline_controller.dart';
+import '../offline/ui/offline_button.dart';
+import '../offline/ui/offline_download_dialog.dart';
 import '../playback/play_launcher.dart';
 import '../ratings/friend_ratings_row.dart';
 import '../ratings/rate_panel.dart';
@@ -37,6 +40,7 @@ import '../watch_party/watch_party_providers.dart';
 import 'detail_providers.dart';
 import 'header_parallax.dart';
 import 'item_actions_menu.dart';
+import 'labeled_action.dart';
 import 'primary_action.dart';
 
 /// Altezza della testata della scheda (sfondo, logo, dati, azioni).
@@ -133,7 +137,8 @@ class DetailHeader extends ConsumerWidget {
   final JellyfinItem item;
 
   /// Cosa vota "Vota" sulla TV in una serie: la stagione mostrata (il plugin
-  /// accetta solo film e stagioni). `null` finché la stagione non c'è; per i
+  /// accetta solo film e stagioni), che è anche quella che "Scarica" propone.
+  /// `null` finché la stagione non c'è; per i
   /// film è il film stesso.
   final ({JellyfinItem item, String title})? rated;
 
@@ -354,6 +359,22 @@ class DetailHeader extends ConsumerWidget {
             ],
           )
         : null;
+    // "Scarica" (spec offline §10): mai sulla TV. Una serie apre il dialogo; il
+    // pulsante di un film segue da sé il suo download.
+    final isSeries = item.kind == ItemKind.series;
+    final canDownload =
+        !tv &&
+        (isSeries
+            ? ref.watch(canDownloadOfflineProvider)
+            : const {ItemKind.movie, ItemKind.episode}.contains(item.kind) &&
+                  ref.watch(offlineButtonVisibleProvider(item.id)));
+    final downloadSeries = _ActionIcon(
+      icon: LucideIcons.arrowDownToLine,
+      label: l.offlineDownload,
+      onPressed: () => unawaited(
+        showOfflineDownloadDialog(context, series: item, season: rated?.item),
+      ),
+    );
     final vote = canVote
         ? _ActionIcon(
             icon: LucideIcons.star,
@@ -398,7 +419,7 @@ class DetailHeader extends ConsumerWidget {
     final kicker = detailKicker(item, l);
     // "Altro" con la parola (telefono e TV) solo se il ⋯ ha voci: senza,
     // `ItemActionsButton` è vuoto. Stessi gruppi che calcola lui.
-    _LabeledAction? labeledMore(List<ExtraItemAction> extra) {
+    LabeledAction? labeledMore(List<ExtraItemAction> extra) {
       final groups = itemActionGroups(
         kind: item.kind,
         reports: ref.watch(socialAvailabilityProvider.select((f) => f.reports)),
@@ -406,7 +427,7 @@ class DetailHeader extends ConsumerWidget {
         isAdmin: !tv && ref.watch(isAdminProvider),
       );
       if (groups.isEmpty && extra.isEmpty) return null;
-      return _LabeledAction(
+      return LabeledAction(
         button: ItemActionsButton(
           item: item,
           tvOnly: tv,
@@ -491,23 +512,30 @@ class DetailHeader extends ConsumerWidget {
                       ],
                       const SizedBox(height: 14),
                       // Sei azioni con il nome sotto; Ricomincia e Richiedi
-                      // stagioni nel "⋯".
+                      // stagioni nel "⋯", e anche Consiglia se c'è Scarica.
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           for (final labeled in [
-                            _LabeledAction(
+                            LabeledAction(
                               button: favorite,
                               label: l.navMyList,
                               selected: userData.isFavorite,
                             ),
-                            _LabeledAction(
+                            LabeledAction(
                               button: played,
                               label: l.detailActionWatched,
                               selected: userData.played,
                             ),
+                            if (canDownload)
+                              isSeries
+                                  ? LabeledAction(
+                                      button: downloadSeries,
+                                      label: l.offlineDownload,
+                                    )
+                                  : OfflineButton(item: item, labeled: true),
                             if (trailer != null)
-                              _LabeledAction(
+                              LabeledAction(
                                 button: _ActionIcon(
                                   icon: LucideIcons.clapperboard,
                                   label: l.actionTrailer,
@@ -516,7 +544,7 @@ class DetailHeader extends ConsumerWidget {
                                 label: l.actionTrailer,
                               ),
                             if (together != null)
-                              _LabeledAction(
+                              LabeledAction(
                                 button: Builder(
                                   builder: (buttonContext) => _ActionIcon(
                                     icon: LucideIcons.users,
@@ -526,8 +554,8 @@ class DetailHeader extends ConsumerWidget {
                                 ),
                                 label: l.detailActionTogether,
                               ),
-                            if (recommend != null)
-                              _LabeledAction(
+                            if (recommend != null && !canDownload)
+                              LabeledAction(
                                 button: _ActionIcon(
                                   icon: LucideIcons.send,
                                   label: l.recommendButton,
@@ -536,6 +564,12 @@ class DetailHeader extends ConsumerWidget {
                                 label: l.detailActionRecommend,
                               ),
                             ?labeledMore([
+                              if (recommend != null && canDownload)
+                                (
+                                  label: l.recommendButton,
+                                  icon: LucideIcons.send,
+                                  onSelected: recommend,
+                                ),
                               ?resume,
                               ?nextUp,
                               if (restart != null)
@@ -564,7 +598,7 @@ class DetailHeader extends ConsumerWidget {
                     children: [
                       ?play,
                       if (restart != null)
-                        _LabeledAction(
+                        LabeledAction(
                           button: _ActionIcon(
                             icon: LucideIcons.rotateCcw,
                             label: l.actionRestart,
@@ -578,24 +612,24 @@ class DetailHeader extends ConsumerWidget {
                           icon: LucideIcons.clapperboard,
                           onPressed: trailer,
                         ),
-                      _LabeledAction(
+                      LabeledAction(
                         button: favorite,
                         label: l.navMyList,
                         selected: userData.isFavorite,
                       ),
-                      _LabeledAction(
+                      LabeledAction(
                         button: played,
                         label: l.detailActionWatched,
                         selected: userData.played,
                       ),
                       if (vote != null)
-                        _LabeledAction(
+                        LabeledAction(
                           button: vote,
                           label: l.ratingVote,
                           selected: ratings?.mine != null,
                         ),
                       if (recommend != null)
-                        _LabeledAction(
+                        LabeledAction(
                           button: _ActionIcon(
                             icon: LucideIcons.send,
                             label: l.recommendButton,
@@ -643,6 +677,10 @@ class DetailHeader extends ConsumerWidget {
                             ),
                           favorite,
                           played,
+                          if (canDownload)
+                            isSeries
+                                ? downloadSeries
+                                : OfflineButton(item: item, outlined: true),
                           ?vote,
                           if (recommend != null)
                             _ActionIcon(
@@ -865,38 +903,6 @@ class _ActionIcon extends StatelessWidget {
     selected: selected,
     tooltip: label,
     onPressed: onPressed,
-  );
-}
-
-/// Pulsante con il nome sotto (telefono e TV), oro se [selected].
-class _LabeledAction extends StatelessWidget {
-  const _LabeledAction({
-    required this.button,
-    required this.label,
-    this.selected = false,
-  });
-
-  final Widget button;
-  final String label;
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    children: [
-      button,
-      const SizedBox(height: 4),
-      Text(
-        label,
-        textAlign: TextAlign.center,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: FormFactor.of(context).tv ? 10.5 : 11,
-          color: selected ? WfColors.gold : WfColors.creamMuted,
-        ),
-      ),
-    ],
   );
 }
 

@@ -61,8 +61,10 @@ void main() {
 
   test('avvisi: testo e icona info', () {
     const transcoding = NoticeFeedback(PlayerNotice.transcoding);
+    const local = NoticeFeedback(PlayerNotice.localFallback);
     const subtitles = NoticeFeedback(PlayerNotice.subtitleNextPlayback);
     expect(playerFeedbackText(l, transcoding), l.playerTranscoding);
+    expect(playerFeedbackText(l, local), l.offlineFallbackNotice);
     expect(playerFeedbackText(l, subtitles), l.subtitlesNextPlayback);
     expect(playerFeedbackIcon(transcoding), LucideIcons.info);
     expect(playerFeedbackIcon(subtitles), LucideIcons.info);

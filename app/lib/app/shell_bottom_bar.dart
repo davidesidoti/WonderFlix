@@ -6,9 +6,11 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import '../features/auth/profiles_state.dart';
 import '../features/auth/session_controller.dart';
 import '../features/calendar/calendar_providers.dart';
+import '../features/offline/offline_controller.dart';
 import '../features/requests/requests_providers.dart';
 import '../l10n/gen/app_localizations.dart';
 import '../ui/form_factor.dart';
+import 'navigation.dart';
 import 'theme.dart';
 
 /// Altezza della barra in basso, senza l'area sicura.
@@ -31,9 +33,11 @@ class ShellBottomBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l = AppLocalizations.of(context);
-    Widget item(String route, String label, IconData icon, VoidCallback onTap) {
-      final color =
-          location.startsWith(route) ? WfColors.gold : WfColors.cream;
+    Widget item(String route, String label, IconData icon, VoidCallback onTap,
+        {bool active = false}) {
+      final color = active || location.startsWith(route)
+          ? WfColors.gold
+          : WfColors.cream;
       return Expanded(
         child: InkWell(
           key: Key('bottom-nav-$route'),
@@ -73,7 +77,9 @@ class ShellBottomBar extends ConsumerWidget {
                 item('/requests', l.navRequests, LucideIcons.messageSquarePlus,
                     () => context.go('/requests')),
               item('/more', l.navMore, LucideIcons.ellipsis,
-                  () => _showMore(context)),
+                  () => _showMore(context),
+                  // Gli scaricati si aprono da qui (bozza, riquadro 3).
+                  active: location.startsWith(downloadedRoute)),
             ],
           ),
         ),
@@ -120,6 +126,9 @@ class _MoreSheet extends ConsumerWidget {
         // Solo con il calendario del plugin (1.13.0).
         if (ref.watch(calendarAvailableProvider))
           entry('/calendar', l.navCalendar, LucideIcons.calendarDays),
+        // Solo dove si scarica (spec offline §10).
+        if (ref.watch(offlineAvailableProvider))
+          entry(downloadedRoute, l.navDownloaded, LucideIcons.arrowDownToLine),
         entry('/history', l.navHistory, LucideIcons.history),
         entry('settings', l.menuSettings, LucideIcons.settings),
         // Solo per gli admin di Jellyfin (spec J §7).

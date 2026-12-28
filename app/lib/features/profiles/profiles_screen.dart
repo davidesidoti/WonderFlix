@@ -18,6 +18,8 @@ import '../../ui/wf_buttons.dart';
 import '../../ui/wf_confirm_dialog.dart';
 import '../auth/profiles_state.dart';
 import '../auth/session_controller.dart';
+import '../offline/offline_controller.dart';
+import '../offline/ui/offline_labels.dart';
 import 'avatar_dialog.dart';
 
 /// Diametro dell'avatar di un profilo in "Chi guarda?" su desktop (spec
@@ -114,11 +116,23 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
 
   Future<void> _remove(StoredProfile profile) async {
     final l = AppLocalizations.of(context);
+    final device = ref.read(deviceKindProvider).name;
+    final offline = ref.read(offlineAvailableProvider)
+        ? await ref
+            .read(offlineControllerProvider.notifier)
+            .summary(profile.userId)
+        : (count: 0, bytes: 0);
+    if (!mounted) return;
     final confirmed = await showWfConfirmDialog(
       context,
       title: l.profilesRemoveTitle(
-          _displayName(l, profile), ref.read(deviceKindProvider).name),
-      message: l.profilesRemoveBody,
+          _displayName(l, profile), device),
+      message: [
+        l.profilesRemoveBody,
+        if (offline.count > 0)
+          l.offlineLogoutBody(
+              offline.count, offlineSize(l, offline.bytes)),
+      ].join('\n'),
       confirmLabel: l.profilesRemove,
       cancelLabel: l.profilesCancel,
     );

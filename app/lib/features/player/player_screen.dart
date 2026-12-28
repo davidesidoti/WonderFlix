@@ -11,6 +11,7 @@ import 'package:logging/logging.dart';
 import '../../app/motion.dart';
 import '../../app/navigation.dart';
 import '../../app/providers.dart';
+import '../../core/jellyfin/api_exception.dart';
 import '../../core/jellyfin/item_models.dart';
 import '../../core/jellyfin/json_fields.dart';
 import '../../core/media_session/media_session.dart';
@@ -23,6 +24,8 @@ import '../detail/primary_action.dart';
 import '../library/item_labels.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
+import '../offline/offline_controller.dart';
+import '../offline/ui/offline_actions.dart';
 import '../ratings/rating_round_controller.dart';
 import '../ratings/rating_round_panel.dart';
 import '../reports/reports_providers.dart';
@@ -842,6 +845,30 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
+  /// Il file scaricato non si apre e il server risponde. Da usare nel `build`.
+  bool _canDownloadAgain(PlayerViewState view) {
+    final error = view.streamError;
+    return error != null &&
+        error is! ServerUnreachableException &&
+        view.item != null &&
+        ref.watch(canDownloadOfflineProvider);
+  }
+
+  /// "Scarica di nuovo": via il file che non si apre, e il download riparte
+  /// mentre si torna alla pagina di prima.
+  void _downloadAgain(JellyfinItem item) {
+    if (_leaving) return;
+    final offline = ref.read(offlineControllerProvider.notifier);
+    final closed = _controller.close();
+    unawaited(() async {
+      await closed;
+      await offline.delete([item.id]);
+      await offline.download([item]);
+    }());
+    _exit();
+    showOfflineStarted(context);
+  }
+
   /// Passa all'episodio successivo (da dove era rimasto, se iniziato),
   /// mantenendo lo schermo intero. Se l'episodio in corso è finito, o si è
   /// già nei titoli di coda (da dove compare la scheda "Prossimo
@@ -1618,6 +1645,15 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
         );
       }
     });
+    // Dopo quello della conversione: se ci sono tutti e due vale questo.
+    ref.listen(provider.select((s) => s.localFallback), (_, fallback) {
+      if (fallback) {
+        _chrome.showFeedback(
+          const NoticeFeedback(PlayerNotice.localFallback),
+          duration: PlayerChromeController.noticeDuration,
+        );
+      }
+    });
     ref.listen(provider.select((s) => s.status), (previous, status) {
       // Una riapertura non riuscita (cambio di traccia) mentre il pannello è
       // aperto: lo strato dell'errore non deve avere il pannello a fianco
@@ -1962,6 +1998,10 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
                       onRetry: () => unawaited(controller.retry()),
                       onBack: _exit,
                       backLabel: _backLabel,
+                      fileBroken: view.streamError != null,
+                      onDownloadAgain: _canDownloadAgain(view)
+                          ? () => _downloadAgain(view.item!)
+                          : null,
                     ),
                   )
                 else

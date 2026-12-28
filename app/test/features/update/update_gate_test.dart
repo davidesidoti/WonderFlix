@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -12,6 +13,7 @@ import 'package:wonderflix/app/shell_bottom_bar.dart';
 import 'package:wonderflix/app/theme.dart';
 import 'package:wonderflix/core/platform/host_platform.dart';
 import 'package:wonderflix/core/platform/tv_provider.dart';
+import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/player/player_active.dart';
 import 'package:wonderflix/features/update/mandatory_update_screen.dart';
 import 'package:wonderflix/features/update/update_banner.dart';
@@ -20,8 +22,16 @@ import 'package:wonderflix/features/update/update_gate.dart';
 import 'package:wonderflix/l10n/gen/app_localizations.dart';
 import 'package:wonderflix/ui/form_factor.dart';
 
+import '../../support/fake_session_controller.dart';
+import '../../support/profile_fakes.dart';
 import '../../support/pump_app.dart';
+import '../../support/test_data.dart';
 import '../../support/update_fakes.dart';
+
+/// La schermata bloccante guarda se c'è il server.
+Override _session([SessionState session = const SessionSignedIn(testUser)]) =>
+    sessionControllerProvider
+        .overrideWith(() => FakeSessionController(session));
 
 void main() {
   late FakeUpdateController controller;
@@ -31,7 +41,8 @@ void main() {
     controller = FakeUpdateController(state);
     await pumpApp(tester, const UpdateGate(child: Text('app')),
         motion: motion,
-        overrides: [updateControllerProvider.overrideWith(() => controller)]);
+        overrides: [_session(),
+          updateControllerProvider.overrideWith(() => controller)]);
     return ProviderScope.containerOf(tester.element(find.text('app')));
   }
 
@@ -43,6 +54,22 @@ void main() {
   }
 
   final installer = File('setup.exe');
+
+  test('senza server la schermata bloccante lascia guardare gli scaricati',
+      () {
+    controller =
+        FakeUpdateController(UpdateState(release: testRelease(), mandatory: true));
+    final container = ProviderContainer(overrides: [
+      _session(SessionOffline(testProfile())),
+      updateControllerProvider.overrideWith(() => controller),
+    ]);
+    addTearDown(container.dispose);
+    expect(container.read(updateBlockedProvider), isFalse);
+    (container.read(sessionControllerProvider.notifier)
+            as FakeSessionController)
+        .set(const SessionSignedIn(testUser));
+    expect(container.read(updateBlockedProvider), isTrue);
+  });
 
   testWidgets('nessun aggiornamento: solo l\'app', (tester) async {
     await pumpGate(tester, const UpdateState());
@@ -104,7 +131,8 @@ void main() {
             child: Center(
                 child: TextButton(
                     onPressed: () => taps++, child: const Text('app')))),
-        overrides: [updateControllerProvider.overrideWith(() => controller)]);
+        overrides: [_session(),
+          updateControllerProvider.overrideWith(() => controller)]);
     expect(find.text('Aggiornamento necessario'), findsOneWidget);
 
     controller.emit(const UpdateState());
@@ -286,7 +314,8 @@ void main() {
         mandatory: true,
         failed: true));
     await pumpApp(tester, const UpdateGate(child: Text('app')), overrides: [
-      updateControllerProvider.overrideWith(() => controller),
+      _session(),
+          updateControllerProvider.overrideWith(() => controller),
       hostPlatformProvider.overrideWithValue(HostPlatform.linux),
     ]);
     expect(find.text('Riprova'), findsOneWidget);
@@ -338,7 +367,8 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1440, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(ProviderScope(
-      overrides: [updateControllerProvider.overrideWith(() => controller)],
+      overrides: [_session(),
+          updateControllerProvider.overrideWith(() => controller)],
       child: MaterialApp.router(
         theme: buildWonderflixTheme(),
         locale: const Locale('it'),
@@ -416,7 +446,8 @@ void main() {
               child: TextButton(
                   autofocus: true, onPressed: () {}, child: const Text('app'))),
           tv: true,
-          overrides: [updateControllerProvider.overrideWith(() => controller)]);
+          overrides: [_session(),
+          updateControllerProvider.overrideWith(() => controller)]);
       await tester.pump();
     }
 
@@ -467,7 +498,8 @@ void main() {
       ]);
       addTearDown(router.dispose);
       await tester.pumpWidget(ProviderScope(
-        overrides: [updateControllerProvider.overrideWith(() => controller)],
+        overrides: [_session(),
+          updateControllerProvider.overrideWith(() => controller)],
         child: MaterialApp.router(
           theme: buildWonderflixTheme(),
           locale: const Locale('it'),
@@ -548,6 +580,7 @@ void main() {
         surfaceSize: surfaceSize,
         touch: touch,
         overrides: [
+          _session(),
           updateControllerProvider.overrideWith(() => controller),
           hostPlatformProvider.overrideWithValue(HostPlatform.android),
           androidTvProvider.overrideWithValue(false),
@@ -667,6 +700,7 @@ void main() {
       addTearDown(router.dispose);
       await tester.pumpWidget(ProviderScope(
         overrides: [
+          _session(),
           updateControllerProvider.overrideWith(() => controller),
           hostPlatformProvider.overrideWithValue(HostPlatform.android),
           androidTvProvider.overrideWithValue(false),

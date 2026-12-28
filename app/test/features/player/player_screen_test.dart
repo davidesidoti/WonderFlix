@@ -11,12 +11,16 @@ import 'package:wonderflix/app/motion.dart';
 import 'package:wonderflix/app/navigation.dart';
 import 'package:wonderflix/app/providers.dart';
 import 'package:wonderflix/app/theme.dart';
+import 'package:wonderflix/core/jellyfin/api_exception.dart';
+import 'package:wonderflix/core/jellyfin/auth_models.dart';
 import 'package:wonderflix/core/jellyfin/item_models.dart';
 import 'package:wonderflix/core/jellyfin/media_info_models.dart';
 import 'package:wonderflix/core/jellyfin/playback_models.dart';
 import 'package:wonderflix/core/media_session/media_session.dart';
+import 'package:wonderflix/core/storage/profile_store.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/library/library_providers.dart';
+import 'package:wonderflix/features/offline/offline_playback.dart';
 import 'package:wonderflix/features/player/pause_screen.dart';
 import 'package:wonderflix/features/player/playback_service.dart';
 import 'package:wonderflix/features/player/player_active.dart';
@@ -43,6 +47,8 @@ import 'package:wonderflix/ui/wf_image.dart';
 
 import '../../support/fake_session_controller.dart';
 import '../../support/library_fakes.dart';
+import '../../support/offline_controller_fake.dart';
+import '../../support/offline_library_fake.dart';
 import '../../support/playback_fakes.dart';
 import '../../support/pump_app.dart';
 import '../../support/report_fakes.dart';
@@ -94,6 +100,7 @@ void main() {
     List<Override> overrides = const [],
     String route = '/play/e4?from=detail',
     bool pushed = true,
+    SessionState session = const SessionSignedIn(testUser),
     Size size = const Size(1440, 900),
   }) async {
     router = GoRouter(
@@ -152,7 +159,7 @@ void main() {
             () => FakePlayerVolume(savedVolume),
           ),
           sessionControllerProvider.overrideWith(
-            () => FakeSessionController(const SessionSignedIn(testUser)),
+            () => FakeSessionController(session),
           ),
           appConfigProvider.overrideWithValue(testAppConfig),
           imageBuilderProvider.overrideWithValue(
@@ -976,6 +983,101 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Pausa'), findsOneWidget);
     await unmount(tester);
+  });
+
+  testWidgets('senza server: niente party né ricerca dei sottotitoli',
+      (tester) async {
+    library.error = const ServerUnreachableException();
+    playback.error = const ServerUnreachableException();
+    final offline = FakeOfflineController([
+      readyOfflineEntry(itemId: 'e4', seriesId: 's1', season: 1, episode: 4),
+    ]);
+    await pumpPlayer(
+      tester,
+      session: const SessionOffline(StoredProfile(
+          userId: 'u1', name: 'Mario', accessToken: 't', deviceId: 'd')),
+      overrides: [
+        ...offlineTestOverrides(offline),
+        offlineLibraryProvider
+            .overrideWithValue(FakeOfflineLibrary(offline.initial)),
+      ],
+    );
+    expect(find.byTooltip('Pausa'), findsOneWidget);
+    expect(find.byTooltip('Guarda insieme'), findsNothing);
+    await tester.tap(find.byTooltip('Audio e sottotitoli'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cerca sottotitoli'), findsNothing);
+    await unmount(tester);
+  });
+
+  group('file scaricato che non si apre', () {
+    late FakeOfflineController offline;
+
+    setUp(() {
+      offline = FakeOfflineController([
+        readyOfflineEntry(itemId: 'e4', seriesId: 's1', season: 1, episode: 4),
+      ]);
+    });
+
+    List<Override> overrides() => [
+          ...offlineTestOverrides(offline),
+          offlineLibraryProvider
+              .overrideWithValue(FakeOfflineLibrary(offline.initial)),
+        ];
+
+    testWidgets('si passa allo streaming, e lo si dice', (tester) async {
+      engine.failOpens = 1;
+      await pumpPlayer(tester, overrides: overrides());
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('player-pill')),
+          matching: find
+              .text('Il file scaricato non si apre: lo guardi in streaming.'),
+        ),
+        findsOneWidget,
+      );
+      await unmount(tester);
+    });
+
+    testWidgets('nemmeno lo streaming: Scarica di nuovo cancella e riscarica',
+        (tester) async {
+      engine.failOpens = 3;
+      await pumpPlayer(tester, overrides: overrides());
+      expect(find.text('Il file scaricato non si apre.'), findsOneWidget);
+      expect(find.textContaining('Di solito basta riprovare'), findsNothing);
+      expect(find.text('Riprova'), findsOneWidget);
+      await tester.tap(find.text('Scarica di nuovo'));
+      await tester.pumpAndSettle();
+      expect(offline.deleted, ['e4']);
+      expect(offline.downloads, [
+        ['e4']
+      ]);
+      expect(find.text('home'), findsOneWidget);
+      expect(find.text('Download avviato: lo trovi in Scaricati.'),
+          findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('il server non risponde: solo il testo', (tester) async {
+      engine.failOpens = 1;
+      playback.error = const ServerUnreachableException();
+      await pumpPlayer(tester, overrides: overrides());
+      expect(find.text('Il file scaricato non si apre.'), findsOneWidget);
+      expect(find.text('Scarica di nuovo'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('senza il permesso di scaricare: solo il testo',
+        (tester) async {
+      engine.failOpens = 3;
+      await pumpPlayer(tester,
+          overrides: overrides(),
+          session: const SessionSignedIn(JellyfinUser(
+              id: 'u1', name: 'Mario', enableContentDownloading: false)));
+      expect(find.text('Il file scaricato non si apre.'), findsOneWidget);
+      expect(find.text('Scarica di nuovo'), findsNothing);
+      await unmount(tester);
+    });
   });
 
   testWidgets('la freccia dice dove torna', (tester) async {

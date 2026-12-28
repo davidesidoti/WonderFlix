@@ -6,16 +6,22 @@ import '../../core/storage/profile_store.dart';
 /// K §9). Li aggiorna `SessionController` a ogni cambio: chi li legge non
 /// crea il controller della sessione.
 class ProfilesState {
-  const ProfilesState({this.book = const ProfileBook(), this.activeUserId});
+  const ProfilesState(
+      {this.book = const ProfileBook(), this.activeUserId, this.offlineUserId});
 
   final ProfileBook book;
 
   /// Il profilo aperto; `null` in "Chi guarda?" e nell'accesso.
   final String? activeUserId;
 
+  /// Il profilo che guarda i titoli scaricati senza rete: non è aperto, ma
+  /// valgono le sue preferenze.
+  final String? offlineUserId;
+
   /// Il profilo di cui valgono le preferenze (spec K §9.6): quello aperto,
   /// altrimenti l'ultimo usato (la lingua di "Chi guarda?", spec K §9.4).
-  String? get preferenceUserId => activeUserId ?? book.lastUserId;
+  String? get preferenceUserId => 
+      activeUserId ?? offlineUserId ?? book.lastUserId;
 }
 
 class ProfilesController extends Notifier<ProfilesState> {

@@ -76,7 +76,8 @@ class DetailSkeleton extends StatelessWidget {
                       Row(mainAxisSize: MainAxisSize.min, children: [
                         SkeletonBox(width: 150, height: 44),
                         SizedBox(width: 12),
-                        SkeletonBox(width: 150, height: 44),
+                        // Su un telefono da 360 px i due non ci stanno interi.
+                        Flexible(child: SkeletonBox(width: 150, height: 44)),
                       ]),
                     ],
                   ),

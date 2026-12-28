@@ -253,6 +253,17 @@ class FakeLibraryApi implements LibraryApi {
     return _answer(() => seriesEpisodes[seriesId] ?? const []);
   }
 
+  /// Dimensione del file di ogni episodio, per [episodesWithSize].
+  final Map<String, int> episodeBytes = {};
+
+  @override
+  Future<List<({JellyfinItem item, int bytes})>> episodesWithSize(
+          String userId, String seriesId) =>
+      _answer(() => [
+            for (final item in seriesEpisodes[seriesId] ?? const [])
+              (item: item, bytes: episodeBytes[item.id] ?? 0),
+          ]);
+
   @override
   Future<List<JellyfinItem>> localTrailers(String userId, String itemId) =>
       _answer(() => localTrailerItems[itemId] ?? const []);

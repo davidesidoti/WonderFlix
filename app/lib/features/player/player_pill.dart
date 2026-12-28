@@ -29,6 +29,8 @@ String playerFeedbackText(AppLocalizations l, PlayerFeedback feedback) =>
       SkipFeedback(kind: SkipKind.intro) => l.playerIntroSkipped,
       SkipFeedback(kind: SkipKind.recap) => l.playerRecapSkipped,
       NoticeFeedback(notice: PlayerNotice.transcoding) => l.playerTranscoding,
+      NoticeFeedback(notice: PlayerNotice.localFallback) =>
+        l.offlineFallbackNotice,
       NoticeFeedback(notice: PlayerNotice.subtitleNextPlayback) =>
         l.subtitlesNextPlayback,
     };

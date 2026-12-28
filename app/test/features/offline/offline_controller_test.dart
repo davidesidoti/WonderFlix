@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -14,6 +15,7 @@ import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/core/offline/offline_transfer.dart';
 import 'package:wonderflix/core/platform/host_platform.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
+import 'package:wonderflix/features/library/library_providers.dart';
 import 'package:wonderflix/features/offline/offline_controller.dart';
 import 'package:wonderflix/features/offline/offline_preparation.dart';
 
@@ -22,6 +24,7 @@ import '../../support/fake_session_controller.dart';
 import '../../support/library_fakes.dart';
 import '../../support/offline_fakes.dart';
 import '../../support/playback_fakes.dart';
+import '../../support/profile_fakes.dart';
 import '../../support/test_data.dart';
 
 const gb = 1000 * 1000 * 1000;
@@ -126,6 +129,7 @@ void main() {
           preparationDelays: delays)),
       offlineServicesProvider.overrideWith(
           (ref) async => OfflineServices(store: store, transfer: transfer)),
+      libraryApiProvider.overrideWithValue(library),
       offlinePreparerProvider.overrideWithValue(OfflinePreparer(
           library: library,
           playback: playback,
@@ -613,6 +617,121 @@ void main() {
     await controller.download([movie('m1')]);
     await settle();
     expect(transfer.enqueued.single.wifiOnly, isTrue);
+  });
+
+  group('senza server', () {
+    final offline = SessionOffline(testProfile());
+
+    test('i titoli si vedono, ma niente parte finché non torna', () async {
+      store.entries['u1/m1'] =
+          testOfflineEntry(status: OfflineStatus.ready, itemId: 'm1');
+      store.intact.add('u1/m1');
+      store.entries['u1/m2'] =
+          testOfflineEntry(status: OfflineStatus.running, itemId: 'm2');
+      store.entries['u1/m3'] =
+          testOfflineEntry(status: OfflineStatus.paused, itemId: 'm3');
+      final controller = await start(initial: offline);
+      expect(state().entries, hasLength(3));
+      expect(state().library.readyEntry('m1'), isNotNull);
+      await controller.resume('m3');
+      await settle();
+      expect(entry('m3').status, OfflineStatus.queued);
+      expect(transfer.enqueued, isEmpty);
+
+      session.set(const SessionSignedIn(testUser));
+      await settle();
+      expect(transfer.enqueued.map((r) => r.id), ['u1/m2', 'u1/m3']);
+    });
+
+    test('hasReady: solo del profilo chiesto e solo se pronti', () async {
+      store.entries['u1/m1'] =
+          testOfflineEntry(status: OfflineStatus.ready, itemId: 'm1');
+      store.entries['u2/m1'] = testOfflineEntry(
+          status: OfflineStatus.paused, itemId: 'm1', userId: 'u2');
+      store.intact.add('u1/m1');
+      final controller = await start(initial: const SessionStarting());
+      expect(await controller.hasReady('u1'), isTrue);
+      expect(await controller.hasReady('u2'), isFalse);
+      expect(await controller.hasReady('u3'), isFalse);
+    });
+  });
+
+  test('i dati utente del server si tengono per quando manca la rete',
+      () async {
+    store.entries['u1/m1'] =
+        testOfflineEntry(status: OfflineStatus.ready, itemId: 'm1');
+    store.intact.add('u1/m1');
+    library.itemsById['m1'] = JellyfinItem.fromJson({
+      ...movieJson('m1'),
+      'UserData': {'PlaybackPositionTicks': 600000000, 'PlayedPercentage': 10.0},
+    });
+    await start();
+    expect(store.entries['u1/m1']!.item.userData.playbackPosition,
+        const Duration(minutes: 1));
+    expect(
+        state().library.readyEntry('m1')!.item.userData.playbackPositionTicks,
+        600000000);
+  });
+
+  test('pausa a tutti dall\'ultimo, ripresa dal primo', () async {
+    final controller = await start();
+    await controller.download([movie('m1'), movie('m2')]);
+    await settle();
+    transfer.enqueued.clear();
+    await controller.pauseAll();
+    expect(transfer.paused, ['u1/m2', 'u1/m1']);
+    expect(state().entries.map((e) => e.status),
+        everyElement(OfflineStatus.paused));
+    await controller.resumeAll();
+    expect(transfer.enqueued.map((r) => r.id), ['u1/m1', 'u1/m2']);
+  });
+
+  test('cambiare "solo Wi-Fi" vale anche per i download già in coda',
+      () async {
+    final controller = await start(platform: HostPlatform.android);
+    await controller.download([movie('m1'), movie('m2')]);
+    await settle();
+    await controller.pause('m2');
+    transfer.enqueued.clear();
+    await container.read(offlineWifiOnlyProvider.notifier).set(false);
+    expect(transfer.enqueued.map((r) => (r.id, r.wifiOnly)),
+        [('u1/m1', false)]);
+    expect(entry('m2').status, OfflineStatus.paused);
+  });
+
+  test('quanto manca, solo mentre scarica', () async {
+    var now = DateTime.utc(2026, 12, 28);
+    await withClock(Clock(() => now), () async {
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      await send(const OfflineTransferStarted('u1/m1'));
+      await send(const OfflineTransferProgress('u1/m1', 0));
+      now = now.add(const Duration(seconds: 10));
+      await send(const OfflineTransferProgress('u1/m1', gb));
+      expect(state().remaining, const Duration(seconds: 10));
+      await send(const OfflineTransferPaused('u1/m1', gb));
+      expect(state().remaining, isNull);
+    });
+  });
+
+  test('senza spazio si sa quanto serviva', () async {
+    store.free = 2 * gb;
+    final controller = await start();
+    await controller.download([movie('m1')]);
+    await settle();
+    expect(entry().failure, OfflineFailure.noSpace);
+    expect(entry().totalBytes, 2 * gb);
+  });
+
+  test('quanto si perde uscendo dal profilo', () async {
+    store.entries['u1/m1'] =
+        testOfflineEntry(itemId: 'm1').copyWith(receivedBytes: 300);
+    store.entries['u2/m1'] =
+        testOfflineEntry(itemId: 'm1', userId: 'u2').copyWith(receivedBytes: 5);
+    final controller = await start(initial: const SessionStarting());
+    expect(await controller.summary('u1'), (count: 1, bytes: 300));
+    expect(await controller.summary('u9'), (count: 0, bytes: 0));
   });
 
   test('un disco che non scrive non ferma il download', () async {

@@ -175,6 +175,30 @@ void main() {
     expect(episodes.map((e) => e.id), ['e1', 'e2']);
   });
 
+  test('episodesWithSize: la dimensione della prima versione', () async {
+    adapter.handler = (_) => const FakeResponse(200, {
+          'Items': [
+            {
+              'Id': 'e1',
+              'Name': 'Uno',
+              'Type': 'Episode',
+              'MediaSources': [
+                {'Id': 'a', 'Size': 1200},
+                {'Id': 'b', 'Size': 5000},
+              ],
+            },
+            {'Id': 'e2', 'Name': 'Due', 'Type': 'Episode'},
+          ],
+          'TotalRecordCount': 2,
+        });
+    final episodes = await api.episodesWithSize('u1', 's1');
+    expect(last().path, '/Shows/s1/Episodes');
+    expect(last().query['isMissing'], false);
+    expect(last().query['fields'], contains('MediaSources'));
+    expect(episodes.map((e) => (e.item.id, e.bytes)),
+        [('e1', 1200), ('e2', 0)]);
+  });
+
   test('itemsByIds: gli elementi indicati, con le immagini delle card',
       () async {
     adapter.handler = (_) => FakeResponse(200, itemsResult(['m2', 'm1']));

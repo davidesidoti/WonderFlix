@@ -12,6 +12,7 @@ class WfChoiceTile extends StatelessWidget {
     required this.title,
     this.description,
     this.icon,
+    this.trailing,
     required this.selected,
     required this.onTap,
     this.autofocus = false,
@@ -20,6 +21,9 @@ class WfChoiceTile extends StatelessWidget {
   final String title;
   final String? description;
   final IconData? icon;
+
+  /// A destra, in evidenza (quanto pesa la scelta).
+  final String? trailing;
   final bool selected;
   final VoidCallback? onTap;
   final bool autofocus;
@@ -82,6 +86,16 @@ class WfChoiceTile extends StatelessWidget {
                   ],
                 ),
               ),
+              if (trailing != null) ...[
+                const SizedBox(width: 10),
+                Text(
+                  trailing!,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
             ],
           ),
         ),

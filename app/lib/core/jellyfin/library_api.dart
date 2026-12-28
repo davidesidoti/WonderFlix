@@ -134,6 +134,28 @@ class LibraryApi {
         'isMissing': false,
       }));
 
+  /// Come [allEpisodes], con la dimensione del file di ognuno (0 se il
+  /// server non la dice): quella della prima versione, che è quella che si
+  /// scarica.
+  Future<List<({JellyfinItem item, int bytes})>> episodesWithSize(
+      String userId, String seriesId) async {
+    final data = asJsonMap(await _http.get('/Shows/$seriesId/Episodes', query: {
+      ...cardImageParams,
+      'userId': userId,
+      'isMissing': false,
+      'fields': '${cardImageParams['fields']},MediaSources',
+    }));
+    return [
+      for (final json in (data['Items'] as List? ?? const [])
+          .whereType<Map<String, dynamic>>())
+        (
+          item: parseJson(json, JellyfinItem.fromJson),
+          bytes:
+              ItemMediaInfo.fromItemJson(json).versions.firstOrNull?.size ?? 0,
+        ),
+    ];
+  }
+
   /// Episodio che segue [episodeId] nella serie, anche nella stagione dopo;
   /// `null` se è l'ultimo.
   Future<JellyfinItem?> nextEpisode(

@@ -20,6 +20,8 @@ import '../features/inbox/inbox_button.dart';
 import '../features/inbox/inbox_toaster.dart';
 import '../features/library/server_events_binding.dart';
 import '../features/match/match_invites.dart';
+import '../features/offline/offline_controller.dart';
+import '../features/offline/ui/offline_actions.dart';
 import '../features/profiles/profile_switch.dart';
 import '../features/ratings/rate_panel.dart';
 import '../features/recommendations/recommend_panel.dart';
@@ -35,6 +37,7 @@ import '../ui/user_avatar.dart';
 import '../ui/wf_menus.dart';
 import 'back_navigation.dart';
 import 'motion.dart';
+import 'navigation.dart';
 import 'shell_bottom_bar.dart';
 import 'theme.dart';
 import 'tv_back.dart';
@@ -46,6 +49,10 @@ const shellBarHeight = 64.0;
 
 /// Altezza della barra in alto nel layout stretto.
 const shellCompactBarHeight = 56.0;
+
+/// Sotto questa larghezza "Scaricati" sta nel menu del profilo: con tutte le
+/// voci la barra non lo contiene.
+const _downloadedInBarWidth = 1200.0;
 
 /// Diametro dell'avatar del menu.
 const _menuAvatarSize = 30.0;
@@ -122,6 +129,11 @@ class _AppShellState extends ConsumerState<AppShell> {
     final user = session is SessionSignedIn ? session.user : null;
     final l = AppLocalizations.of(context);
     final compact = FormFactor.of(context).compact;
+    // Solo dove si scarica (spec offline §10).
+    final downloaded = ref.watch(offlineAvailableProvider);
+    final downloadedInBar = MediaQuery.textScalerOf(context)
+            .scale(_downloadedInBarWidth) <=
+        MediaQuery.sizeOf(context).width;
     // Tacca del telefono: la barra in alto scende sotto di lei.
     final inset = MediaQuery.paddingOf(context).top;
     // Con la tastiera aperta la barra in basso sparisce: in orizzontale
@@ -176,6 +188,12 @@ class _AppShellState extends ConsumerState<AppShell> {
                           (label: l.navMovies, route: '/movies', icon: null),
                           (label: l.navSeries, route: '/series', icon: null),
                           (label: l.navMyList, route: '/mylist', icon: null),
+                          if (downloaded && downloadedInBar)
+                            (
+                              label: l.navDownloaded,
+                              route: downloadedRoute,
+                              icon: null
+                            ),
                           // Solo con le richieste con Seerr (spec I §9.4).
                           if (ref.watch(requestsAvailableProvider))
                             (label: l.navRequests, route: '/requests', icon: null),
@@ -201,7 +219,10 @@ class _AppShellState extends ConsumerState<AppShell> {
                         const FriendsButton(),
                         const InboxButton(),
                         const SizedBox(width: 16),
-                        if (user != null) _UserMenu(user: user),
+                        if (user != null)
+                          _UserMenu(
+                              user: user,
+                              downloaded: downloaded && !downloadedInBar),
                       ],
                     ),
                   ),
@@ -470,19 +491,23 @@ void runUserMenuAction(BuildContext context, WidgetRef ref, String value) {
     case 'add':
       unawaited(changeProfile(context, ref, addProfile: true));
     case 'logout':
-      unawaited(ref.read(sessionControllerProvider.notifier).logout());
+      unawaited(confirmLogout(context, ref));
     default:
       context.go(value);
   }
 }
 
 class _UserMenu extends ConsumerWidget {
-  const _UserMenu({required this.user, this.compact = false});
+  const _UserMenu(
+      {required this.user, this.compact = false, this.downloaded = false});
 
   final JellyfinUser user;
 
   /// Solo l'avatar, in un bersaglio da dito.
   final bool compact;
+
+  /// La voce "Scaricati", quando nella barra non ci sta.
+  final bool downloaded;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -502,6 +527,18 @@ class _UserMenu extends ConsumerWidget {
       popUpAnimationStyle: wfPopUpAnimation(context),
       onSelected: (value) => runUserMenuAction(context, ref, value),
       itemBuilder: (context) => [
+        if (downloaded)
+          PopupMenuItem(
+            value: downloadedRoute,
+            child: Row(
+              children: [
+                const Icon(LucideIcons.arrowDownToLine,
+                    size: 18, color: WfColors.cream),
+                const SizedBox(width: 12),
+                Text(l.navDownloaded),
+              ],
+            ),
+          ),
         PopupMenuItem(
           value: 'history',
           child: Row(

@@ -109,7 +109,10 @@ class FakeOfflineStore implements OfflineStore {
   Future<int> usedBytes(OfflineEntry entry) async => entry.receivedBytes;
 
   @override
-  Future<int?> freeBytes() async => free;
+  Future<DiskSpace?> space() async {
+    final free = this.free;
+    return free == null ? null : (free: free, total: free * 2);
+  }
 }
 
 /// `OfflineTransfer` che registra le chiamate; gli eventi li manda il test.
