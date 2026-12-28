@@ -32,6 +32,12 @@ bool _enableSubtitleManagement(Object? policy) =>
     policy is Map<String, dynamic> &&
     policy['EnableSubtitleManagement'] == true;
 
+/// L'utente può scaricare i titoli (`Policy.EnableContentDownloading`, spec
+/// offline §6). Assente: sì, decide il server (403).
+bool _enableContentDownloading(Object? policy) =>
+    policy is! Map<String, dynamic> ||
+    policy['EnableContentDownloading'] != false;
+
 class JellyfinUser {
   const JellyfinUser({
     required this.id,
@@ -40,6 +46,7 @@ class JellyfinUser {
     this.syncPlayAccess = SyncPlayAccess.createAndJoin,
     this.isAdministrator = false,
     this.enableSubtitleManagement = false,
+    this.enableContentDownloading = true,
   });
 
   factory JellyfinUser.fromJson(Map<String, dynamic> json) => JellyfinUser(
@@ -49,6 +56,7 @@ class JellyfinUser {
         syncPlayAccess: _syncPlayAccess(json['Policy']),
         isAdministrator: _isAdministrator(json['Policy']),
         enableSubtitleManagement: _enableSubtitleManagement(json['Policy']),
+        enableContentDownloading: _enableContentDownloading(json['Policy']),
       );
 
   final String id;
@@ -63,6 +71,9 @@ class JellyfinUser {
   /// Può cercare, caricare e scaricare sottotitoli anche senza essere admin.
   final bool enableSubtitleManagement;
 
+  /// Può scaricare i titoli per guardarli senza rete.
+  final bool enableContentDownloading;
+
   /// Uguali se hanno gli stessi campi: così una rilettura dell'utente che non
   /// cambia niente non produce un nuovo stato di sessione.
   @override
@@ -73,11 +84,12 @@ class JellyfinUser {
       other.primaryImageTag == primaryImageTag &&
       other.syncPlayAccess == syncPlayAccess &&
       other.isAdministrator == isAdministrator &&
-      other.enableSubtitleManagement == enableSubtitleManagement;
+      other.enableSubtitleManagement == enableSubtitleManagement &&
+      other.enableContentDownloading == enableContentDownloading;
 
   @override
   int get hashCode => Object.hash(id, name, primaryImageTag, syncPlayAccess,
-      isAdministrator, enableSubtitleManagement);
+      isAdministrator, enableSubtitleManagement, enableContentDownloading);
 }
 
 class AuthResult {

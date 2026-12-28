@@ -186,6 +186,15 @@ class OfflineEntry {
         completedAt: completedAt ?? this.completedAt,
       );
 
+  /// Da preparare di nuovo: il file sul server non è più quello di prima.
+  OfflineEntry unprepared() => OfflineEntry(
+        userId: userId,
+        itemId: itemId,
+        itemJson: itemJson,
+        seriesJson: seriesJson,
+        addedAt: addedAt,
+      );
+
   Map<String, dynamic> toJson() => {
         'version': version,
         'userId': userId,

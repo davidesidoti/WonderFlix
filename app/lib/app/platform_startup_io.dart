@@ -26,6 +26,7 @@ import '../core/storage/secret_service_dbus.dart';
 import '../core/system/desktop_entry.dart';
 import '../core/system/running_appimage.dart';
 import '../features/discord/discord_providers.dart';
+import '../features/offline/offline_startup_io.dart';
 import '../features/player/player_providers.dart';
 import 'window_setup.dart';
 
@@ -186,6 +187,7 @@ List<Override> platformOverrides({required bool mediaSessionReady}) => [
     initialNotificationRouteProvider
         .overrideWithValue(_initialNotificationRoute),
   if (!isAndroid) discordSessionProvider.overrideWith(createDiscordPresence),
+  ...offlineOverrides(),
 ];
 
 RotatingFileSink? createLogSink() => RotatingFileSink(logsDirectory());
