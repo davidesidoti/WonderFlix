@@ -51,17 +51,15 @@ Una cartella per utente e titolo, nella cartella dati privata dell'app: `offline
 
 | File | Contenuto |
 |---|---|
-| `video.<ext>` | il file originale (durante il download `video.part`) |
-| `item.json` | la risposta grezza di `GET /Items/{id}`: titolo, trama, capitoli, trickplay |
-| `source.json` | la `MediaSource` di `PlaybackInfo`: tracce e predefinite |
-| `segments.json` | intro, riassunto, titoli di coda |
+| `video.<ext>` | il file originale (durante il download un file parziale) |
+| `entry.json` | stato, byte, date e tutto quello che serve senza server: la risposta grezza di `GET /Items/{id}`, la `MediaSource` di `PlaybackInfo` con le tracce, intro e titoli di coda |
 | `sub-<indice>.<ext>` | solo i sottotitoli **esterni**; gli altri sono già nel video |
-| `images/`, `trickplay/` | locandina, sfondo, logo, fotogramma; i mosaici della larghezza che il player sceglie già |
+| immagini e anteprime | locandina, sfondo, logo, fotogramma; i mosaici della larghezza che il player sceglie già |
 
-- Per un episodio si salva anche l'`item.json` della serie, una volta per serie.
-- `state.json` ha lo stato (in coda, in corso, in pausa, fallito, pronto), i byte e la data. Si scrive su un file temporaneo e poi si rinomina.
+- Per un episodio `entry.json` ha anche i dati della serie.
+- Un file solo, scritto a parte e poi rinominato: stato e dati non sono mai di due momenti diversi. Il token non si salva mai lì.
 - **Un titolo è "pronto" solo quando** il video ha la dimensione dichiarata dal server e gli altri file obbligatori ci sono. Immagini, trickplay e segmenti sono facoltativi: se mancano il titolo si guarda lo stesso.
-- All'avvio le cartelle senza stato valido o con `video.part` senza download attivo tornano "in pausa"; non si cancella nulla da soli.
+- All'avvio le cartelle senza stato valido o con un download non attivo tornano "in pausa"; non si cancella nulla da soli.
 
 ## 6. Scaricare
 
