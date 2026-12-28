@@ -4,7 +4,8 @@ import 'offline_models.dart';
 /// `entry.json`, il video e gli altri file.
 abstract class OfflineStore {
   /// Le voci leggibili di tutti gli utenti. Una cartella illeggibile si salta
-  /// e resta sul disco: potrebbe essere di una versione più nuova.
+  /// e resta sul disco: potrebbe essere di una versione più nuova. Quelle
+  /// segnate da [markDeleted] si tolgono.
   Future<List<OfflineEntry>> load();
 
   /// Scrive `entry.json` in modo atomico: dopo un'interruzione c'è la voce
@@ -20,6 +21,12 @@ abstract class OfflineStore {
   /// `true` se il video c'è e ha la dimensione attesa.
   Future<bool> videoIntact(OfflineEntry entry);
 
+  /// Segna sul disco che la voce è da togliere: da qui in poi [load] non la
+  /// restituisce più, e finisce lei la pulizia se [delete] non ci arriva (app
+  /// chiusa, file aperto da un altro programma).
+  Future<void> markDeleted(OfflineEntry entry);
+
+  /// [markDeleted] e poi via i file.
   Future<void> delete(OfflineEntry entry);
 
   /// Toglie tutto quello che ha scaricato [userId].

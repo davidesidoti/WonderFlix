@@ -59,7 +59,7 @@ Una cartella per utente e titolo, nella cartella dati privata dell'app: `offline
 - Per un episodio `entry.json` ha anche i dati della serie.
 - Un file solo, scritto a parte e poi rinominato: stato e dati non sono mai di due momenti diversi. Il token non si salva mai lì.
 - **Un titolo è "pronto" solo quando** il video ha la dimensione dichiarata dal server e gli altri file obbligatori ci sono. Immagini, trickplay e segmenti sono facoltativi: se mancano il titolo si guarda lo stesso.
-- All'avvio le cartelle senza stato valido o con un download non attivo tornano "in pausa"; non si cancella nulla da soli.
+- All'avvio i download interrotti dalla chiusura dell'app ripartono da soli; quelli messi in pausa dall'utente restano in pausa. Un titolo pronto senza il suo video torna "da scaricare". Si tolgono da soli solo i resti di una cancellazione non finita.
 
 ## 6. Scaricare
 
@@ -78,7 +78,7 @@ Interfaccia unica `OfflineTransfer` (avvia, pausa, riprendi, annulla, flusso di 
 | iPhone, iPad | §9 | |
 
 - **Solo Wi-Fi** sul telefono: acceso di partenza, si cambia in Impostazioni.
-- Errori di rete: si riprova da soli con attese crescenti, poi "in pausa". 401: in pausa fino al nuovo accesso. 404: "Non è più sul server".
+- Errori di rete: si riprova da soli con attese crescenti, poi ogni 2 minuti ad app aperta e a ogni avvio. 401: in pausa fino al nuovo accesso. 404: "Non è più sul server".
 - Se il file sul server cambia a metà (altra dimensione o `ETag`), si riparte da zero.
 
 **Da provare per primo nel piano, sul server vero:** `Range`, `Accept-Ranges` ed `ETag` di `/Items/{id}/Download`. Il pacchetto ne ha bisogno per la ripresa. Se non bastano si usa `/Videos/{id}/stream?static=true`, che il player usa già.
@@ -138,7 +138,7 @@ Limiti da dire nell'interfaccia:
 
 ## 10. Interfaccia
 
-La bozza HTML si fa prima del piano dell'interfaccia, come per le altre pagine. Punti fermi:
+Bozza: [`2026-12-27-offline-bozze/scaricati.html`](2026-12-27-offline-bozze/scaricati.html), **da approvare** prima del piano C. Punti fermi:
 
 - **Pulsante Scarica** nella scheda del film, su ogni episodio, sulla stagione e sulla serie. Stati: scarica, in coda, anello con la percentuale, scaricato, errore.
 - **Dialogo** per stagioni e serie: "Tutti (24 episodi, 29 GB)" o "Solo i non visti (9 episodi, 11 GB)", con lo spazio libero.

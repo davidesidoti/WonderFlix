@@ -283,7 +283,8 @@ void main() {
       await transfer.enqueue(request());
       expect(await transfer.restore(), {'m1'});
       await expectCompleted();
-      expect(events.first, isA<OfflineTransferStarted>());
+      expect(events[0], isA<OfflineTransferQueued>());
+      expect(events[1], isA<OfflineTransferStarted>());
       expect(progress().last, server.bytes.length);
       expect(server.ranges, [null]);
       expect(server.headers.single.value('authorization'),
@@ -774,6 +775,60 @@ void main() {
       expect(server.ranges, [null, 'bytes=40000-']);
     });
 
+    test('di nuovo in coda mentre si ferma: "in coda" arriva dopo la pausa',
+        () async {
+      stallAll();
+      await transfer.enqueue(request());
+      await transfer.enqueue(request('m2'));
+      await receiving();
+      final pausing = transfer.pause('m1');
+      await transfer.enqueue(request());
+      await pausing;
+      await pumpEventQueue();
+      final mine = [
+        for (final event in events)
+          if (event.id == 'm1' && event is! OfflineTransferProgress)
+            event.runtimeType,
+      ];
+      expect(mine, [
+        OfflineTransferQueued,
+        OfflineTransferStarted,
+        OfflineTransferPaused,
+        OfflineTransferQueued,
+      ]);
+    });
+
+    test('un enqueue ripetuto cambia solo gli header', () async {
+      OfflineTransferRequest renewed(String id) {
+        final old = request(id);
+        return OfflineTransferRequest(
+          id: old.id,
+          url: old.url,
+          headers: const {'Authorization': 'nuovo'},
+          targetPath: old.targetPath,
+          totalBytes: old.totalBytes,
+          title: old.title,
+        );
+      }
+
+      server.cutAfter = (n) => n == 0 ? 40000 : null;
+      transfer = create(retryDelay: const Duration(milliseconds: 200));
+      await transfer.enqueue(request());
+      await transfer.enqueue(request('m2'));
+      await receiving();
+      events.clear();
+      await transfer.enqueue(renewed('m1'));
+      await transfer.enqueue(renewed('m2'));
+      await pumpEventQueue();
+      expect(events.whereType<OfflineTransferQueued>(), isEmpty);
+      await expectCompleted('m1');
+      await expectCompleted('m2');
+      // Il primo tentativo era già partito; dopo vale il token nuovo.
+      expect([for (final h in server.headers) h.value('authorization')],
+          ['MediaBrowser Token="segreto"', 'nuovo', 'nuovo']);
+      expect(server.ranges, [null, 'bytes=40000-', null]);
+    });
+
     test('annullato in corso: byte tolti, nessun evento', () async {
       stallAll();
       await transfer.enqueue(request());
@@ -797,6 +852,7 @@ void main() {
       await transfer.enqueue(request());
       await transfer.enqueue(request('m2'));
       await receiving();
+      events.clear();
       await transfer.cancel('m2', targetPath: target('m2').path);
       await transfer.cancel('m3', targetPath: target('m3').path);
       await transfer.cancel('m4', targetPath: target('m4').path);

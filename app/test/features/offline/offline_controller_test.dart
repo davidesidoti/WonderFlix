@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -92,8 +93,11 @@ void main() {
   late FakeAdapter adapter;
   late FakeSessionController session;
   late ProviderContainer container;
+  late JellyfinHttp http;
+  late List<Duration> delays;
 
   setUp(() {
+    delays = const [Duration.zero, Duration.zero];
     store = FakeOfflineStore()..free = 100 * gb;
     transfer = FakeOfflineTransfer();
     library = FakeLibraryApi();
@@ -111,7 +115,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     session = FakeSessionController(initial);
-    final http = JellyfinHttp(
+    http = JellyfinHttp(
         baseUrl: testServerUrl, clientInfo: testClientInfo, adapter: adapter)
       ..setCredentials(token: 'tok-secret', deviceId: 'd');
     container = ProviderContainer(overrides: [
@@ -119,7 +123,7 @@ void main() {
       hostPlatformProvider.overrideWithValue(platform),
       sessionControllerProvider.overrideWith(() => session),
       offlineControllerProvider.overrideWith(() => OfflineController(
-          preparationDelays: const [Duration.zero, Duration.zero])),
+          preparationDelays: delays)),
       offlineServicesProvider.overrideWith(
           (ref) async => OfflineServices(store: store, transfer: transfer)),
       offlinePreparerProvider.overrideWithValue(OfflinePreparer(
@@ -193,6 +197,8 @@ void main() {
     final controller = await start();
     await controller.download([movie('m1')]);
     await settle();
+    await send(const OfflineTransferCompleted('u1/m1'));
+    expect(entry().status, OfflineStatus.queued);
     await send(const OfflineTransferCompleted('u1/m1'));
     expect(entry().status, OfflineStatus.failed);
     expect(entry().failure, OfflineFailure.changed);
@@ -315,6 +321,7 @@ void main() {
 
   test('cancellare un titolo pronto toglie i file e non torna', () async {
     store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
+    store.intact.add('u1/m1');
     final controller = await start();
     expect(state().library.readyEntry('m1'), isNotNull);
     await controller.delete(['m1']);
@@ -367,6 +374,7 @@ void main() {
       store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
       store.entries['u2/m2'] = testOfflineEntry(
           userId: 'u2', itemId: 'm2', status: OfflineStatus.ready);
+      store.intact.addAll(['u1/m1', 'u2/m2']);
       await start();
       expect(state().entries.map((e) => e.itemId), ['m1']);
       session.set(const SessionSignedIn(JellyfinUser(id: 'u2', name: 'B')));
@@ -406,9 +414,185 @@ void main() {
       store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
       store.entries['u2/m2'] = testOfflineEntry(
           userId: 'u2', itemId: 'm2', status: OfflineStatus.ready);
+      store.intact.addAll(['u1/m1', 'u2/m2']);
       final controller = await start();
       await controller.deleteUser('u2');
       expect(store.entries.keys, ['u1/m1']);
+    });
+  });
+
+  group('revisione', () {
+    test('un accesso nuovo dà il token nuovo a chi è già in coda', () async {
+      final controller = await start();
+      await controller.download([movie('m1'), movie('m2')]);
+      await settle();
+      transfer.active = {'u1/m1', 'u1/m2'};
+      transfer.enqueued.clear();
+      session.set(const SessionSignedOut(expired: true));
+      await settle();
+      http.setCredentials(token: 'tok-new', deviceId: 'd');
+      session.set(const SessionSignedIn(testUser));
+      await settle();
+      expect(transfer.enqueued.map((r) => r.id), ['u1/m1', 'u1/m2']);
+      for (final request in transfer.enqueued) {
+        expect(request.headers['Authorization'], contains('tok-new'));
+      }
+    });
+
+    test('un 401 con il token di prima riparte, con quello attuale no',
+        () async {
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      http.setCredentials(token: 'tok-new', deviceId: 'd');
+      await send(const OfflineTransferFailed(
+          'u1/m1', OfflineFailure.unauthorized));
+      expect(transfer.enqueued, hasLength(2));
+      expect(entry().status, OfflineStatus.queued);
+      await send(const OfflineTransferFailed(
+          'u1/m1', OfflineFailure.unauthorized));
+      expect(transfer.enqueued, hasLength(2));
+      expect(entry().failure, OfflineFailure.unauthorized);
+    });
+
+    test('un titolo tolto mentre riprova non torna, e non fa aspettare',
+        () async {
+      delays = const [Duration(hours: 1)];
+      library.error = const ServerUnreachableException();
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      expect(entry().status, OfflineStatus.queued);
+      final deletion = controller.delete(['m1']);
+      await pumpEventQueue(times: 1);
+      expect(store.deleted, {'u1/m1'});
+      await deletion;
+      expect(state().entries, isEmpty);
+    });
+
+    test('un cambio di profilo sveglia la preparazione', () async {
+      delays = const [Duration(hours: 1)];
+      library.error = const ServerUnreachableException();
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      library.error = null;
+      session.set(const SessionSignedIn(JellyfinUser(id: 'u2', name: 'B')));
+      await settle();
+      await controller.download([movie('m2')]);
+      await settle();
+      expect(transfer.enqueued.map((r) => r.id), ['u2/m2']);
+    });
+
+    test('un titolo pronto senza il video non è più pronto', () async {
+      store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
+      final controller = await start();
+      expect(entry().status, OfflineStatus.failed);
+      expect(state().library.readyEntry('m1'), isNull);
+      await controller.resume('m1');
+      await settle();
+      expect(transfer.enqueued, hasLength(1));
+    });
+
+    test('un errore su un titolo non ferma la cancellazione degli altri',
+        () async {
+      for (final id in ['m1', 'm2']) {
+        store.entries['u1/$id'] =
+            testOfflineEntry(itemId: id, status: OfflineStatus.ready);
+      }
+      store
+        ..intact.addAll(['u1/m1', 'u1/m2'])
+        ..undeletable = {'u1/m1'};
+      final controller = await start();
+      await controller.delete(['m1', 'm2']);
+      expect(state().entries, isEmpty);
+      expect(store.deleted, {'u1/m1', 'u1/m2'});
+      expect(store.entries, isEmpty);
+    });
+
+    test('riaggiungere un titolo mentre lo si toglie', () async {
+      store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
+      store.intact.add('u1/m1');
+      final controller = await start();
+      final deletion = controller.delete(['m1']);
+      final download = controller.download([movie('m1')]);
+      await Future.wait([deletion, download]);
+      await settle();
+      expect(transfer.enqueued, hasLength(1));
+      expect(store.entries.keys, ['u1/m1']);
+      expect(entry().status, OfflineStatus.queued);
+    });
+
+    test('dopo una pausa superata dalla ripresa vale la coda', () async {
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      await controller.pause('m1');
+      await controller.resume('m1');
+      await send(const OfflineTransferPaused('u1/m1', 5));
+      await send(const OfflineTransferQueued('u1/m1'));
+      expect(entry().status, OfflineStatus.queued);
+      expect(store.entries['u1/m1']!.status, OfflineStatus.queued);
+      await controller.pause('m1');
+      expect(transfer.paused, hasLength(2));
+    });
+
+    test('la rete che cade su un\'immagine non la perde per sempre', () async {
+      var failures = 1;
+      adapter.handler = (options) =>
+          options.uri.path.contains('Images') && failures-- > 0
+              ? throw const SocketException('offline')
+              : const FakeResponse(200, 'dati');
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      expect(transfer.enqueued, hasLength(1));
+      expect(entry().assets.keys.any((url) => url.contains('Images')), isTrue);
+    });
+
+    test('il file cambiato sul server riparte da solo, una volta', () async {
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      playback.playbackInfoRaw = playbackJson(size: 3 * gb);
+      await send(
+          const OfflineTransferFailed('u1/m1', OfflineFailure.changed));
+      expect(transfer.enqueued.last.totalBytes, 3 * gb);
+      expect(transfer.enqueued, hasLength(2));
+      await send(
+          const OfflineTransferFailed('u1/m1', OfflineFailure.changed));
+      expect(transfer.enqueued, hasLength(2));
+      expect(entry().failure, OfflineFailure.changed);
+    });
+
+    test('una versione sparita dal server si rilegge alla ripresa', () async {
+      final controller = await start();
+      await controller.download([movie('m1')]);
+      await settle();
+      await send(
+          const OfflineTransferFailed('u1/m1', OfflineFailure.notFound));
+      final other = playbackJson();
+      ((other['MediaSources'] as List).single as Map)['Id'] = 'ms2';
+      playback.playbackInfoRaw = other;
+      await controller.resume('m1');
+      await settle();
+      expect(transfer.enqueued.last.url.path, contains('ms2'));
+    });
+
+    test('un download del sistema senza più la voce si annulla', () async {
+      transfer.active = {'u1/m9'};
+      await start();
+      expect(transfer.cancelled, ['u1/m9']);
+    });
+
+    test('i titoli fermi per la rete ripartono all\'avvio', () async {
+      store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.failed)
+          .copyWith(failure: OfflineFailure.network);
+      store.entries['u1/m2'] =
+          testOfflineEntry(itemId: 'm2', status: OfflineStatus.failed)
+              .copyWith(failure: OfflineFailure.noSpace);
+      await start();
+      expect(transfer.enqueued.map((r) => r.id), ['u1/m1']);
     });
   });
 
@@ -416,6 +600,7 @@ void main() {
     store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
     store.entries['u1/m2'] =
         testOfflineEntry(itemId: 'm2', status: OfflineStatus.paused);
+    store.intact.add('u1/m1');
     await start();
     final before = state().library;
     await send(const OfflineTransferStarted('u1/m2'));

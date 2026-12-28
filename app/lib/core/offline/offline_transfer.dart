@@ -40,6 +40,13 @@ sealed class OfflineTransferEvent {
   final String id;
 }
 
+/// Accettato da `enqueue`: aspetta il suo turno. Arriva dopo l'eventuale
+/// [OfflineTransferPaused] di una pausa precedente, così l'ultimo evento dice
+/// sempre lo stato vero.
+final class OfflineTransferQueued extends OfflineTransferEvent {
+  const OfflineTransferQueued(super.id);
+}
+
 /// Il download è partito, o ripartito.
 final class OfflineTransferStarted extends OfflineTransferEvent {
   const OfflineTransferStarted(super.id);
@@ -82,19 +89,26 @@ abstract class OfflineTransfer {
 
   /// All'avvio, una volta, con un ascoltatore già su [events]: riprende i
   /// contatti con i download del sistema. Restituisce gli id ancora in coda
-  /// o in corso.
+  /// o in corso. Una pausa fatta dalla notifica ad app chiusa è già arrivata
+  /// come [OfflineTransferPaused] quando si completa.
   Future<Set<String>> restore();
 
-  /// Mette in coda [request], dal punto in cui era se ci sono già dei byte.
-  /// Se l'id è già in coda o in corso non fa nulla.
+  /// Mette in coda [request], dal punto in cui era se ci sono già dei byte, e
+  /// manda [OfflineTransferQueued]. Se l'id è già in coda o in corso resta al
+  /// suo posto, senza eventi, ma da qui in poi usa gli `headers` nuovi: dopo
+  /// un altro accesso il token di prima non vale più.
+  ///
+  /// Vale l'ultima richiesta tra `enqueue`, [pause] e [cancel], anche se le
+  /// precedenti non hanno ancora finito.
   Future<void> enqueue(OfflineTransferRequest request);
 
   /// Anche su un id in attesa. Finisce con [OfflineTransferPaused].
   Future<void> pause(String id);
 
   /// Toglie il download e i byte parziali, senza eventi. [targetPath] serve a
-  /// trovare i byte di un download non più in coda.
-  Future<void> cancel(String id, {required String targetPath});
+  /// trovare i byte di un download non più in coda; `null` se non si sa più
+  /// dov'era.
+  Future<void> cancel(String id, {required String? targetPath});
 
   Future<void> dispose();
 }

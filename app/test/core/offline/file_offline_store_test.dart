@@ -89,6 +89,27 @@ void main() {
     expect((await store.load()).single.id, other.id);
   });
 
+  test('una cancellazione a metà non torna e si finisce alla lettura',
+      () async {
+    final entry = testOfflineEntry();
+    await store.save(entry);
+    await store.writeAsset(entry, 'video.mkv', [1, 2, 3]);
+    await store.markDeleted(entry);
+    final video = File(store.pathOf(entry, 'video.mkv'));
+    expect(video.existsSync(), isTrue);
+    expect(await store.load(), isEmpty);
+    expect(video.parent.existsSync(), isFalse);
+
+    // Riaggiunto dopo: la voce nuova vale.
+    await store.save(entry);
+    await store.markDeleted(entry);
+    await store.save(entry);
+    expect(await store.load(), hasLength(1));
+    await store.delete(entry);
+    await store.delete(entry);
+    expect(await store.load(), isEmpty);
+  });
+
   test('nomi e id che escono dalla cartella sono rifiutati', () async {
     final entry = testOfflineEntry();
     for (final name in ['../x', 'a/b', r'a\b', '..', '', '.hidden']) {

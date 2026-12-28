@@ -19,6 +19,9 @@ class FileOfflineStore implements OfflineStore {
 
   static const _entryName = 'entry.json';
 
+  /// Quello che resta di `entry.json` quando la voce è da togliere.
+  static const _deletedName = 'entry.deleted';
+
   /// Scritture della stessa voce in fila: due insieme userebbero lo stesso
   /// file temporaneo.
   final _writes = <String, Future<void>>{};
@@ -48,11 +51,28 @@ class FileOfflineStore implements OfflineStore {
       await for (final title in user.list(followLinks: false)) {
         if (title is! Directory) continue;
         final entry = await _read(title);
-        if (entry != null) entries.add(entry);
+        if (entry != null) {
+          entries.add(entry);
+        } else {
+          await _finishDeletion(title);
+        }
       }
     }
     entries.sort((a, b) => a.addedAt.compareTo(b.addedAt));
     return entries;
+  }
+
+  /// Toglie [directory] se la sua voce era stata cancellata e non riaggiunta.
+  Future<void> _finishDeletion(Directory directory) async {
+    final base = '${directory.path}${Platform.pathSeparator}';
+    try {
+      if (await File('$base$_deletedName').exists() &&
+          !await File('$base$_entryName').exists()) {
+        await directory.delete(recursive: true);
+      }
+    } on Object catch (error) {
+      _log.warning('titolo tolto a metà: ${error.runtimeType}');
+    }
   }
 
   Future<OfflineEntry?> _read(Directory directory) async {
@@ -73,9 +93,18 @@ class FileOfflineStore implements OfflineStore {
   }
 
   @override
-  Future<void> save(OfflineEntry entry) {
+  Future<void> save(OfflineEntry entry) => _queued(entry, () => _write(entry));
+
+  @override
+  Future<void> markDeleted(OfflineEntry entry) => _queued(entry, () async {
+        final base = '${_directory(entry).path}${Platform.pathSeparator}';
+        final file = File('$base$_entryName');
+        if (await file.exists()) await file.rename('$base$_deletedName');
+      });
+
+  Future<void> _queued(OfflineEntry entry, Future<void> Function() action) {
     final previous = _writes[entry.id] ?? Future<void>.value();
-    final write = previous.then((_) => _write(entry));
+    final write = previous.then((_) => action());
     // La coda va avanti anche dopo un errore, che resta di chi ha scritto.
     final settled = write.then<void>((_) {}, onError: (Object _) {});
     _writes[entry.id] = settled;
@@ -122,7 +151,7 @@ class FileOfflineStore implements OfflineStore {
 
   @override
   Future<void> delete(OfflineEntry entry) async {
-    await _writes[entry.id];
+    await markDeleted(entry);
     await _remove(_directory(entry));
   }
 

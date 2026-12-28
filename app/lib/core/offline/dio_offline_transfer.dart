@@ -84,11 +84,19 @@ class DioOfflineTransfer implements OfflineTransfer {
   Future<void> enqueue(OfflineTransferRequest request) async {
     if (_disposed != null) return;
     final running = _running;
-    final active = running != null &&
-        running.id == request.id &&
-        running.stop == null;
-    if (active || _waiting.any((job) => job.id == request.id)) return;
+    if (running != null && running.id == request.id && running.stop == null) {
+      // Valgono dal prossimo tentativo: la risposta in corso è già aperta.
+      running.headers = request.headers;
+      return;
+    }
+    final waiting = _waiting.where((job) => job.id == request.id).firstOrNull;
+    if (waiting != null) {
+      waiting.headers = request.headers;
+      return;
+    }
     _waiting.add(_Job(request));
+    // Se quello di prima si sta ancora fermando, lo dice [_run] dopo la pausa.
+    if (running?.id != request.id) _emit(OfflineTransferQueued(request.id));
     _startNext();
   }
 
@@ -112,7 +120,7 @@ class DioOfflineTransfer implements OfflineTransfer {
   }
 
   @override
-  Future<void> cancel(String id, {required String targetPath}) {
+  Future<void> cancel(String id, {required String? targetPath}) {
     _takeWaiting(id);
     final running = _running;
     if (running != null && running.id == id) {
@@ -120,6 +128,7 @@ class DioOfflineTransfer implements OfflineTransfer {
       running.requestStop(_Stop.cancel);
       return running.done.future;
     }
+    if (targetPath == null) return Future.value();
     final previous = _cleaning[id] ?? Future<void>.value();
     final cleaning = previous.then((_) => _removeQuietly(_partial(targetPath)));
     _cleaning[id] = cleaning;
@@ -198,6 +207,9 @@ class DioOfflineTransfer implements OfflineTransfer {
       _emit(end ??
           OfflineTransferPaused(
               job.id, _partialLength(job.request.targetPath)));
+    }
+    if (_waiting.any((waiting) => waiting.id == job.id)) {
+      _emit(OfflineTransferQueued(job.id));
     }
     // Da qui in poi niente attese: chi chiama vede il download o in corso o
     // finito, mai a metà.
@@ -294,7 +306,7 @@ class DioOfflineTransfer implements OfflineTransfer {
         job.request.url,
         cancelToken: token,
         options: Options(headers: {
-          ...job.request.headers,
+          ...job.headers,
           // Un proxy che comprime cambierebbe il conto dei byte.
           HttpHeaders.acceptEncodingHeader: 'identity',
           if (modified != null) ...{
@@ -539,9 +551,12 @@ class DioOfflineTransfer implements OfflineTransfer {
 enum _Stop { pause, dispose, cancel }
 
 class _Job {
-  _Job(this.request);
+  _Job(this.request) : headers = request.headers;
 
   final OfflineTransferRequest request;
+
+  /// Quelli dell'ultimo `enqueue`: il token può cambiare durante l'attesa.
+  Map<String, String> headers;
   String get id => request.id;
 
   _Stop? stop;

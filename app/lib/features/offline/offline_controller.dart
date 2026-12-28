@@ -93,12 +93,30 @@ class OfflineController extends Notifier<OfflineState> {
 
   final List<Duration> preparationDelays;
 
+  /// Ogni quanto riprovano i titoli fermi per la rete, ad app aperta: un
+  /// riavvio del server dura più dei tentativi di un download.
+  static const networkRetryDelay = Duration(minutes: 2);
+
   /// Di tutti gli utenti: i download di un profilo vanno avanti anche mentre
   /// se ne usa un altro.
   final _entries = <String, OfflineEntry>{};
 
   /// Di ogni titolo in preparazione, quando finisce.
   final _preparing = <String, Future<void>>{};
+
+  /// Sveglia l'attesa tra due tentativi di preparazione.
+  Completer<void>? _wakePreparation;
+
+  /// Cancellazioni in corso: chi riaggiunge lo stesso titolo le aspetta.
+  final _deleting = <String, Future<void>>{};
+
+  /// Token con cui è partito ogni download.
+  final _sentHeaders = <String, String?>{};
+
+  /// Titoli già ripreparati da soli perché il file sul server è cambiato: la
+  /// seconda volta decide l'utente.
+  final _repreparedOnce = <String>{};
+  Timer? _networkRetry;
   OfflineServices? _services;
   Future<void>? _loading;
   StreamSubscription<OfflineTransferEvent>? _subscription;
@@ -111,7 +129,11 @@ class OfflineController extends Notifier<OfflineState> {
     ref.listen(sessionControllerProvider, (_, session) => _onSession(session));
     final session = ref.read(sessionControllerProvider);
     _userId = session is SessionSignedIn ? session.user.id : null;
-    ref.onDispose(() => unawaited(_subscription?.cancel()));
+    ref.onDispose(() {
+      unawaited(_subscription?.cancel());
+      _networkRetry?.cancel();
+      _wake();
+    });
     unawaited(Future.microtask(_load));
     return const OfflineState();
   }
@@ -130,15 +152,33 @@ class OfflineController extends Notifier<OfflineState> {
           _subscription = services.transfer.events.listen(_onEvent);
           final active = await _restoreTransfers(services);
           if (!ref.mounted) return;
-          // Interrotti dalla chiusura dell'app, non dall'utente: ripartono.
+          // Tolti ad app chiusa a metà: il sistema li sta ancora scaricando.
+          for (final id in active.where((id) => !_entries.containsKey(id))) {
+            await services.transfer.cancel(id, targetPath: null);
+          }
           for (final entry in _entries.values.toList()) {
-            if (entry.prepared &&
-                !active.contains(entry.id) &&
+            if (entry.ready && !await services.store.videoIntact(entry)) {
+              _log.warning('video di un titolo pronto mancante');
+              await _update(
+                  entry.id,
+                  (current) => current.copyWith(
+                      status: OfflineStatus.failed,
+                      failure: OfflineFailure.changed,
+                      receivedBytes: 0));
+            }
+          }
+          _publish(loaded: true);
+          // Interrotti dalla chiusura dell'app, non dall'utente: ripartono.
+          for (final id in _entries.keys.toList()) {
+            final entry = _entries[id];
+            if (entry != null &&
+                entry.prepared &&
+                !active.contains(id) &&
                 _isActive(entry.status)) {
               await _checkInterrupted(entry);
             }
           }
-          _publish(loaded: true);
+          await _resumeFailed(OfflineFailure.network);
           unawaited(_prepareNext());
         } on Object catch (error) {
           _log.warning('titoli scaricati non letti: ${error.runtimeType}');
@@ -186,26 +226,56 @@ class OfflineController extends Notifier<OfflineState> {
     final userId = session is SessionSignedIn ? session.user.id : null;
     if (userId == _userId) return;
     _userId = userId;
+    // Non si fa aspettare il profilo nuovo per i tentativi di quello vecchio.
+    _wake();
     _publish();
     if (userId != null) unawaited(_resumeAfterLogin());
   }
 
-  /// Dopo un accesso ripartono i titoli fermi per il token scaduto, o rimasti
-  /// ad aspettare questo profilo.
+  /// Dopo un accesso ripartono i titoli fermi per il token scaduto o per la
+  /// rete, e quelli rimasti ad aspettare questo profilo. Quelli già in coda
+  /// ricevono il token nuovo ([OfflineTransfer.enqueue]).
   Future<void> _resumeAfterLogin() async {
     await _load();
     final services = _services;
     if (services == null) return;
-    final active = await _restoreTransfers(services);
-    for (final entry in _entries.values.toList()) {
-      if (!_isCurrentUser(entry) || active.contains(entry.id)) continue;
-      final expired = entry.status == OfflineStatus.failed &&
-          entry.failure == OfflineFailure.unauthorized;
-      if (expired || (entry.prepared && _isActive(entry.status))) {
+    for (final id in _entries.keys.toList()) {
+      // Riletta a ogni giro: intanto l'utente può averla fermata o tolta.
+      final entry = _entries[id];
+      if (entry != null &&
+          _isCurrentUser(entry) &&
+          entry.prepared &&
+          _isActive(entry.status)) {
+        await _transfer(entry);
+      }
+    }
+    await _resumeFailed(OfflineFailure.unauthorized);
+    await _resumeFailed(OfflineFailure.network);
+    unawaited(_prepareNext());
+  }
+
+  /// Rimette in coda i titoli dell'utente attuale fermi per [failure].
+  Future<void> _resumeFailed(OfflineFailure failure) async {
+    for (final id in _entries.keys.toList()) {
+      final entry = _entries[id];
+      if (entry != null &&
+          _isCurrentUser(entry) &&
+          entry.status == OfflineStatus.failed &&
+          entry.failure == failure) {
         await resume(entry.itemId);
       }
     }
-    unawaited(_prepareNext());
+  }
+
+  void _retryNetworkLater() {
+    if (_networkRetry?.isActive ?? false) return;
+    _networkRetry = Timer(networkRetryDelay,
+        () => unawaited(_resumeFailed(OfflineFailure.network)));
+  }
+
+  void _wake() {
+    final waiting = _wakePreparation;
+    if (waiting != null && !waiting.isCompleted) waiting.complete();
   }
 
   /// Scarica [items] (film o episodi), in ordine. Quelli già presenti
@@ -220,6 +290,8 @@ class OfflineController extends Notifier<OfflineState> {
         throw ArgumentError.value(item.kind, 'items', 'non è un video');
       }
       final id = offlineId(userId, item.id);
+      await _deleting[id];
+      if (!ref.mounted || _userId != userId) return;
       final existing = _entries[id];
       if (existing != null) {
         if (existing.status == OfflineStatus.paused ||
@@ -278,7 +350,10 @@ class OfflineController extends Notifier<OfflineState> {
     if (entry == null || entry.ready) return;
     final next = await _update(
         entry.id,
-        (current) => current.failure == OfflineFailure.changed
+        // Il file sul server non è più quello di prima, o quella versione
+        // non c'è più: si rilegge tutto.
+        (current) => current.failure == OfflineFailure.changed ||
+                current.failure == OfflineFailure.notFound
             ? current.unprepared()
             : current.copyWith(status: OfflineStatus.queued, failure: null));
     if (next == null) return;
@@ -308,21 +383,43 @@ class OfflineController extends Notifier<OfflineState> {
     await _services?.store.deleteUser(userId);
   }
 
-  Future<void> _delete(OfflineEntry entry) async {
+  Future<void> _delete(OfflineEntry entry) {
     final services = _services;
-    if (services == null) return;
+    if (services == null) return Future.value();
     // Via subito dalla memoria: preparazione ed eventi in arrivo si fermano.
     _entries.remove(entry.id);
+    _repreparedOnce.remove(entry.id);
+    _sentHeaders.remove(entry.id);
     _publish();
+    _wake();
+    final deletion = _deleteFiles(services, entry);
+    _deleting[entry.id] = deletion;
+    return deletion.whenComplete(() {
+      if (identical(_deleting[entry.id], deletion)) _deleting.remove(entry.id);
+    });
+  }
+
+  /// Non lancia: un titolo che non si toglie non ferma gli altri. Prima di
+  /// ogni attesa la cancellazione è già scritta sul disco: se l'app si chiude,
+  /// la finisce il prossimo avvio.
+  Future<void> _deleteFiles(
+      OfflineServices services, OfflineEntry entry) async {
+    Future<void> attempt(Future<void> Function() step) async {
+      try {
+        await step();
+      } on Object catch (error) {
+        _log.warning('titolo non tolto del tutto: ${error.runtimeType}');
+      }
+    }
+
+    await attempt(() => services.store.markDeleted(entry));
     await _preparing[entry.id];
     final video = entry.videoFile;
     if (video != null) {
-      await services.transfer
-          .cancel(entry.id, targetPath: services.store.pathOf(entry, video));
+      await attempt(() => services.transfer.cancel(entry.id,
+          targetPath: services.store.pathOf(entry, video)));
     }
-    // Riaggiunto mentre lo si toglieva: la cartella è della voce nuova.
-    if (_entries.containsKey(entry.id)) return;
-    await services.store.delete(entry);
+    await attempt(() => services.store.delete(entry));
   }
 
   OfflineEntry? _current(String itemId) {
@@ -362,11 +459,9 @@ class OfflineController extends Notifier<OfflineState> {
 
   Future<void> _prepare(OfflineEntry entry) async {
     try {
-      final preparation = await _withRetries(entry);
-      if (preparation == null) return;
-      await _checkSpace(preparation.totalBytes);
-      final assets = await _saveAssets(entry, preparation);
-      if (assets == null) return;
+      final result = await _withRetries(entry);
+      if (result == null) return;
+      final (preparation, assets) = result;
       final prepared = await _update(
           entry.id,
           (current) => current.copyWith(
@@ -389,6 +484,7 @@ class OfflineController extends Notifier<OfflineState> {
           (current) => current.status == OfflineStatus.queued
               ? current.copyWith(status: OfflineStatus.failed, failure: failure)
               : current);
+      if (failure == OfflineFailure.network) _retryNetworkLater();
     }
   }
 
@@ -408,20 +504,30 @@ class OfflineController extends Notifier<OfflineState> {
       _entries[entry.id]?.status == OfflineStatus.queued &&
       _isCurrentUser(entry);
 
-  /// `null` se nel frattempo non serve più.
-  Future<OfflinePreparation?> _withRetries(OfflineEntry entry) async {
+  /// I dati del titolo e i file salvati; `null` se nel frattempo non serve
+  /// più.
+  Future<(OfflinePreparation, Map<String, String>)?> _withRetries(
+      OfflineEntry entry) async {
     for (var attempt = 0;; attempt++) {
       if (!_wanted(entry)) return null;
       try {
         final preparation = await ref
             .read(offlinePreparerProvider)
             .prepare(entry.userId, entry.itemId);
-        return _wanted(entry) ? preparation : null;
+        if (!_wanted(entry)) return null;
+        await _checkSpace(preparation.totalBytes);
+        final assets = await _saveAssets(entry, preparation);
+        return assets == null ? null : (preparation, assets);
       } on ApiException catch (error) {
         if (!_wanted(entry)) return null;
         final temporary = _failureOf(error) == OfflineFailure.network;
         if (!temporary || attempt == preparationDelays.length) rethrow;
-        await Future<void>.delayed(preparationDelays[attempt]);
+        final wake = _wakePreparation = Completer<void>();
+        final timer = Timer(preparationDelays[attempt], () {
+          if (!wake.isCompleted) wake.complete();
+        });
+        await wake.future;
+        timer.cancel();
       }
     }
   }
@@ -442,8 +548,9 @@ class OfflineController extends Notifier<OfflineState> {
   }
 
   /// I file accanto al video. Senza un'immagine il titolo si guarda lo
-  /// stesso; un sottotitolo esterno invece mancherebbe proprio quando serve,
-  /// quindi si riprova dall'inizio. `null` se nel frattempo non serve più.
+  /// stesso; un sottotitolo esterno invece mancherebbe proprio quando serve.
+  /// Se manca la rete si riprova dall'inizio: dopo la preparazione nessuno le
+  /// chiederebbe più. `null` se nel frattempo non serve più.
   Future<Map<String, String>?> _saveAssets(
       OfflineEntry entry, OfflinePreparation preparation) async {
     final store = _services!.store;
@@ -459,7 +566,11 @@ class OfflineController extends Notifier<OfflineState> {
         await store.writeAsset(entry, asset.name, bytes);
         if (key != null) saved[key] = asset.name;
       } on ApiException catch (error) {
-        if (key == null || error is UnauthorizedException) rethrow;
+        if (key == null ||
+            error is UnauthorizedException ||
+            error is ServerUnreachableException) {
+          rethrow;
+        }
         _log.info('immagine non salvata: ${error.runtimeType}');
       }
     }
@@ -475,10 +586,12 @@ class OfflineController extends Notifier<OfflineState> {
       final preparer = ref.read(offlinePreparerProvider);
       final item = entry.item;
       final series = item.seriesName;
+      final headers = preparer.downloadHeaders;
+      _sentHeaders[entry.id] = headers['Authorization'];
       await services.transfer.enqueue(OfflineTransferRequest(
         id: entry.id,
         url: preparer.downloadUrl(entry),
-        headers: preparer.downloadHeaders,
+        headers: headers,
         targetPath: services.store.pathOf(entry, entry.videoFile!),
         totalBytes: entry.totalBytes,
         title: series == null ? item.name : '$series · ${item.name}',
@@ -501,6 +614,13 @@ class OfflineController extends Notifier<OfflineState> {
         // Solo in memoria: su disco basta il valore dei cambi di stato.
         _entries[entry.id] = entry.copyWith(receivedBytes: receivedBytes);
         if (_isCurrentUser(entry)) _publish();
+      case OfflineTransferQueued():
+        unawaited(_update(
+            entry.id,
+            (current) => current.status == OfflineStatus.queued
+                ? current
+                : current.copyWith(
+                    status: OfflineStatus.queued, failure: null)));
       case OfflineTransferStarted():
         unawaited(_update(
             entry.id,
@@ -512,33 +632,47 @@ class OfflineController extends Notifier<OfflineState> {
             (current) => current.copyWith(
                 status: OfflineStatus.paused, receivedBytes: receivedBytes)));
       case OfflineTransferFailed(:final failure):
-        unawaited(_update(
-            entry.id,
-            (current) => current.copyWith(
-                status: OfflineStatus.failed,
-                failure: failure,
-                receivedBytes:
-                    failure == OfflineFailure.changed ? 0 : null)));
+        unawaited(_onFailed(entry, failure));
       case OfflineTransferCompleted():
         unawaited(_finish(entry));
+    }
+  }
+
+  Future<void> _onFailed(OfflineEntry entry, OfflineFailure failure) async {
+    final failed = await _update(
+        entry.id,
+        (current) => current.copyWith(
+            status: OfflineStatus.failed,
+            failure: failure,
+            receivedBytes: failure == OfflineFailure.changed ? 0 : null));
+    if (failed == null || failed.status != OfflineStatus.failed) return;
+    switch (failure) {
+      case OfflineFailure.network:
+        _retryNetworkLater();
+      case OfflineFailure.unauthorized when _isCurrentUser(entry):
+        // Partito con il token di prima, mentre l'utente rientrava.
+        final current =
+            ref.read(offlinePreparerProvider).downloadHeaders['Authorization'];
+        if (current != _sentHeaders[entry.id]) await resume(entry.itemId);
+      case OfflineFailure.changed when _isCurrentUser(entry):
+        if (_repreparedOnce.add(entry.id)) await resume(entry.itemId);
+      default:
+        break;
     }
   }
 
   /// Pronto solo se il file sul disco ha davvero la dimensione attesa.
   Future<void> _finish(OfflineEntry entry) async {
     final intact = await _services?.store.videoIntact(entry) ?? false;
+    if (!intact) return _onFailed(entry, OfflineFailure.changed);
+    _repreparedOnce.remove(entry.id);
     await _update(
         entry.id,
-        (current) => intact
-            ? current.copyWith(
-                status: OfflineStatus.ready,
-                failure: null,
-                receivedBytes: current.totalBytes,
-                completedAt: clock.now())
-            : current.copyWith(
-                status: OfflineStatus.failed,
-                failure: OfflineFailure.changed,
-                receivedBytes: 0));
+        (current) => current.copyWith(
+            status: OfflineStatus.ready,
+            failure: null,
+            receivedBytes: current.totalBytes,
+            completedAt: clock.now()));
   }
 
   // ------------------------------------------------------------ stato

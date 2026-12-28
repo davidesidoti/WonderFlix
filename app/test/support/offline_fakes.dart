@@ -66,8 +66,22 @@ class FakeOfflineStore implements OfflineStore {
   Future<bool> videoIntact(OfflineEntry entry) async =>
       intact.contains(entry.id);
 
+  /// Voci segnate da togliere: su un disco vero non si rileggono più.
+  final deleted = <String>{};
+
+  /// Se valorizzato, [delete] lancia questo errore per questi id.
+  Set<String> undeletable = {};
+
+  @override
+  Future<void> markDeleted(OfflineEntry entry) async {
+    deleted.add(entry.id);
+    entries.remove(entry.id);
+  }
+
   @override
   Future<void> delete(OfflineEntry entry) async {
+    await markDeleted(entry);
+    if (undeletable.contains(entry.id)) throw StateError('file aperto');
     entries.remove(entry.id);
     files.removeWhere((path, _) => path.startsWith('${entry.id}/'));
   }
@@ -100,15 +114,18 @@ class FakeOfflineTransfer implements OfflineTransfer {
   @override
   Future<Set<String>> restore() async => active;
 
+  /// Come i veri: accettata la richiesta, l'evento.
   @override
-  Future<void> enqueue(OfflineTransferRequest request) async =>
-      enqueued.add(request);
+  Future<void> enqueue(OfflineTransferRequest request) async {
+    enqueued.add(request);
+    controller.add(OfflineTransferQueued(request.id));
+  }
 
   @override
   Future<void> pause(String id) async => paused.add(id);
 
   @override
-  Future<void> cancel(String id, {required String targetPath}) async =>
+  Future<void> cancel(String id, {required String? targetPath}) async =>
       cancelled.add(id);
 
   @override
