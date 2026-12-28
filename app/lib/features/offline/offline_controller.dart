@@ -17,6 +17,7 @@ import '../../core/offline/transfer_rate.dart';
 import '../../core/platform/host_platform.dart';
 import '../auth/session_controller.dart';
 import '../library/library_providers.dart';
+import '../library/user_data.dart';
 import '../player/player_providers.dart';
 import 'offline_playback.dart';
 import 'offline_preparation.dart';
@@ -182,10 +183,6 @@ class OfflineController extends Notifier<OfflineState> {
   bool _online = false;
   List<String> _readyIds = const [];
 
-  /// I dati utente di un titolo pronto sono cambiati: [OfflineState.library]
-  /// va rifatta.
-  bool _libraryStale = false;
-
   /// Finito di leggere il disco, anche se non ci è riuscito.
   final _read = Completer<void>();
   TransferRate _rate = TransferRate();
@@ -194,7 +191,9 @@ class OfflineController extends Notifier<OfflineState> {
 
   @override
   OfflineState build() {
-    ref.listen(sessionControllerProvider, (_, session) => _onSession(session));
+    ref
+      ..listen(sessionControllerProvider, (_, session) => _onSession(session))
+      ..listen(userDataOverridesProvider, _onUserData);
     final session = ref.read(sessionControllerProvider);
     _userId = session.userId;
     _online = session is SessionSignedIn;
@@ -250,7 +249,6 @@ class OfflineController extends Notifier<OfflineState> {
           }
           await _resumeFailed(OfflineFailure.network);
           unawaited(_prepareNext());
-          unawaited(_refreshUserData());
         } on Object catch (error) {
           _log.warning('titoli scaricati non letti: ${error.runtimeType}');
           // Senza disco non c'è niente da mostrare, ma non si aspetta oltre.
@@ -297,6 +295,19 @@ class OfflineController extends Notifier<OfflineState> {
         jellyfinIdKey(entry.userId) == jellyfinIdKey(userId);
   }
 
+  /// Visto, punto di ripresa, cuore: tutto quello che l'app viene a sapere si
+  /// salva anche con il titolo, per quando mancherà la rete.
+  void _onUserData(
+      Map<String, UserItemData>? before, Map<String, UserItemData> now) {
+    final userId = _userId;
+    if (userId == null) return;
+    for (final MapEntry(key: itemId, value: data) in now.entries) {
+      if (!identical(before?[itemId], data)) {
+        unawaited(rememberUserData(userId, itemId, data));
+      }
+    }
+  }
+
   /// Dell'utente attuale, con il suo token nel client.
   bool _canTransfer(OfflineEntry entry) => _online && _isCurrentUser(entry);
 
@@ -332,22 +343,34 @@ class OfflineController extends Notifier<OfflineState> {
     await _resumeFailed(OfflineFailure.unauthorized);
     await _resumeFailed(OfflineFailure.network);
     unawaited(_prepareNext());
-    unawaited(_refreshUserData());
   }
 
-  /// Rilegge punto di ripresa e "visto" dei titoli pronti: senza rete valgono
-  /// questi, e intanto si può aver guardato su un altro dispositivo.
-  Future<void> _refreshUserData() async {
+  /// Rilegge dal server punto di ripresa e "visto" dei titoli (o solo di
+  /// [only]): senza rete valgono questi, e intanto si può aver guardato su un
+  /// altro dispositivo. Quelli per cui [except] è `true` hanno dati più nuovi
+  /// qui.
+  Future<void> refreshUserData(
+      {OfflineEntry? only, bool Function(String itemId)? except}) async {
+    unawaited(_load());
+    await _read.future;
     final userId = _userId;
-    final ids = [
-      for (final entry in _entries.values)
-        if (entry.ready && _canTransfer(entry)) entry.itemId,
-    ];
-    if (userId == null || ids.isEmpty) return;
+    if (!ref.mounted || userId == null || !_online) return;
+    final asked = {
+      for (final entry in only == null ? _currentEntries() : [only])
+        entry.id: entry,
+    };
+    if (asked.isEmpty) return;
     try {
-      final items = await ref.read(libraryApiProvider).itemsByIds(userId, ids);
+      final items = await ref.read(libraryApiProvider).itemsByIds(
+          userId, [for (final entry in asked.values) entry.itemId]);
       if (!ref.mounted || _userId != userId) return;
       for (final item in items) {
+        final id = offlineId(userId, item.id);
+        // Cambiati mentre il server rispondeva: i suoi sono più vecchi.
+        if (!identical(_entries[id]?.itemJson, asked[id]?.itemJson) ||
+            (except?.call(item.id) ?? false)) {
+          continue;
+        }
         await rememberUserData(userId, item.id, item.userData);
       }
     } on Object catch (error) {
@@ -355,7 +378,14 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
-  /// Salva con il titolo i dati utente che ha il server.
+  /// I dati utente di un titolo dell'utente attuale, appena letto il disco.
+  Future<UserItemData?> userDataOf(String userId, String itemId) async {
+    unawaited(_load());
+    await _read.future;
+    return _entries[offlineId(userId, itemId)]?.item.userData;
+  }
+
+  /// Salva con il titolo i suoi dati utente di adesso.
   Future<void> rememberUserData(
       String userId, String itemId, UserItemData data) async {
     unawaited(_load());
@@ -363,7 +393,6 @@ class OfflineController extends Notifier<OfflineState> {
     await _update(offlineId(userId, itemId), (current) {
       final json = data.toJson();
       if (mapEquals(json, current.item.userData.toJson())) return current;
-      if (current.ready) _libraryStale = true;
       return current.copyWith(itemJson: {...current.itemJson, 'UserData': json});
     });
   }
@@ -417,8 +446,9 @@ class OfflineController extends Notifier<OfflineState> {
   }
 
   /// Scarica [items] (film o episodi), in ordine. Quelli già presenti
-  /// ripartono se erano fermi.
-  Future<void> download(List<JellyfinItem> items) async {
+  /// ripartono se erano fermi. [sizes]: le dimensioni già note, per id.
+  Future<void> download(List<JellyfinItem> items,
+      {Map<String, int> sizes = const {}}) async {
     await _load();
     final services = _services;
     final userId = _userId;
@@ -446,6 +476,7 @@ class OfflineController extends Notifier<OfflineState> {
         userId: userId,
         itemId: item.id,
         itemJson: _stub(item),
+        totalBytes: sizes[item.id] ?? 0,
         addedAt: clock.now(),
       );
       _entries[id] = entry;
@@ -502,18 +533,18 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
-  /// Rimette in coda i download attivi con le impostazioni di adesso.
+  /// Dà ai download attivi le impostazioni di adesso, senza fermarli né
+  /// cambiare l'ordine ([OfflineTransfer.enqueue]).
   Future<void> restartActive() async {
     await _load();
-    final active = [
-      for (final entry in _currentEntries())
-        if (entry.prepared && _isActive(entry.status)) entry,
-    ];
-    for (final entry in active.reversed) {
-      await pause(entry.itemId);
-    }
-    for (final entry in active) {
-      await resume(entry.itemId);
+    for (final id in _entries.keys.toList()) {
+      final entry = _entries[id];
+      if (entry != null &&
+          _canTransfer(entry) &&
+          entry.prepared &&
+          _isActive(entry.status)) {
+        await _transfer(entry);
+      }
     }
   }
 
@@ -532,7 +563,7 @@ class OfflineController extends Notifier<OfflineState> {
             ? current.unprepared()
             : current.copyWith(status: OfflineStatus.queued, failure: null));
     // Senza server resta in coda fino al ritorno della rete.
-    if (next == null || !_online) return;
+    if (next == null || !_canTransfer(next)) return;
     if (next.prepared) {
       await _transfer(next);
     } else {
@@ -541,10 +572,15 @@ class OfflineController extends Notifier<OfflineState> {
   }
 
   /// Toglie i titoli dell'utente attuale, video compreso.
-  Future<void> delete(Iterable<String> itemIds) async {
-    for (final itemId in itemIds.toList()) {
-      final entry = _current(itemId);
-      if (entry != null) await _delete(entry);
+  Future<void> delete(Iterable<String> itemIds) =>
+      deleteEntries([for (final itemId in itemIds) ?_current(itemId)]);
+
+  /// Toglie proprio [entries]: chi ha confermato può aver cambiato profilo, e
+  /// un altro può avere gli stessi titoli.
+  Future<void> deleteEntries(Iterable<OfflineEntry> entries) async {
+    for (final entry in entries.toList()) {
+      final current = _entries[entry.id];
+      if (current != null) await _delete(current);
     }
   }
 
@@ -650,7 +686,11 @@ class OfflineController extends Notifier<OfflineState> {
                 totalBytes: preparation.totalBytes,
               ));
       // Fermato durante la preparazione: resta pronto per la ripresa.
-      if (prepared == null || prepared.status != OfflineStatus.queued) return;
+      if (prepared == null ||
+          prepared.status != OfflineStatus.queued ||
+          !_canTransfer(prepared)) {
+        return;
+      }
       await _transfer(prepared);
     } on Object catch (error) {
       final failure = _failureOf(error);
@@ -713,21 +753,27 @@ class OfflineController extends Notifier<OfflineState> {
     }
   }
 
-  /// Quanto spazio libero serve per scaricare altri [bytes]: conta anche
-  /// quello che i titoli già aggiunti devono ancora scaricare e il margine.
-  int spaceNeeded(int bytes) {
-    var reserved = 0;
-    for (final entry in _entries.values) {
-      if (entry.prepared && !entry.ready) {
-        reserved += max(0, entry.totalBytes - entry.receivedBytes);
-      }
-    }
-    return bytes + reserved + spareBytes;
-  }
+  /// [entry] ha ancora da scaricare e il suo spazio è già contato in
+  /// [spaceNeeded].
+  static bool reservesSpace(OfflineEntry entry) =>
+      !entry.ready &&
+      (entry.prepared || entry.status != OfflineStatus.failed) &&
+      entry.totalBytes > 0;
 
+  static int _missingBytes(Iterable<OfflineEntry> entries) => entries.fold(0,
+      (sum, entry) => sum + max(0, entry.totalBytes - entry.receivedBytes));
+
+  /// Quanto spazio libero serve per aggiungere altri [bytes]: conta anche
+  /// quello che i titoli già aggiunti devono ancora scaricare e il margine.
+  int spaceNeeded(int bytes) =>
+      bytes + _missingBytes(_entries.values.where(reservesSpace)) + spareBytes;
+
+  /// Conta solo i titoli già preparati, che vengono prima di questo.
   Future<void> _checkSpace(int bytes) async {
     final free = (await _services!.store.space())?.free;
-    if (free != null && free < spaceNeeded(bytes)) {
+    final before = _missingBytes(_entries.values
+        .where((entry) => entry.prepared && !entry.ready));
+    if (free != null && free < bytes + before + spareBytes) {
       throw const OfflinePreparationException(OfflineFailure.noSpace);
     }
   }
@@ -861,6 +907,11 @@ class OfflineController extends Notifier<OfflineState> {
             failure: null,
             receivedBytes: current.totalBytes,
             completedAt: clock.now()));
+    // Intanto si può averlo guardato in streaming.
+    final ready = _entries[entry.id];
+    if (ready != null && _canTransfer(ready)) {
+      unawaited(refreshUserData(only: ready));
+    }
   }
 
   // ------------------------------------------------------------ stato
@@ -910,14 +961,15 @@ class OfflineController extends Notifier<OfflineState> {
     ];
     final ready = [for (final entry in entries) if (entry.ready) entry.id];
     var library = state.library;
-    if (_libraryStale || !_sameIds(ready, _readyIds)) {
+    if (!_sameIds(ready, _readyIds)) {
       _readyIds = ready;
-      _libraryStale = false;
       final store = _services?.store;
       library = ready.isEmpty || store == null
           ? const EmptyOfflineLibrary()
           : _ReadyLibrary(
-              store, [for (final entry in entries) if (entry.ready) entry]);
+              store,
+              [for (final entry in entries) if (entry.ready) entry],
+              (id) => _entries[id]);
     }
     state = OfflineState(
       loaded: loaded ?? state.loaded,
@@ -935,9 +987,10 @@ class OfflineController extends Notifier<OfflineState> {
 final offlineControllerProvider =
     NotifierProvider<OfflineController, OfflineState>(OfflineController.new);
 
-/// I titoli pronti in un momento: non cambia, se ne fa una nuova.
+/// I titoli pronti in un momento: se cambiano se ne fa una nuova. I dati di
+/// ognuno (il punto di ripresa) sono invece sempre quelli di adesso.
 class _ReadyLibrary implements OfflineLibrary {
-  _ReadyLibrary(this._store, List<OfflineEntry> entries)
+  _ReadyLibrary(this._store, List<OfflineEntry> entries, this._live)
       : _entries = {
           for (final entry in entries) jellyfinIdKey(entry.itemId): entry,
         } {
@@ -954,10 +1007,19 @@ class _ReadyLibrary implements OfflineLibrary {
 
   final OfflineStore _store;
   final Map<String, OfflineEntry> _entries;
+  final OfflineEntry? Function(String id) _live;
   final _assets = <String, String>{};
 
+  OfflineEntry _now(OfflineEntry entry) {
+    final live = _live(entry.id);
+    return live != null && live.ready ? live : entry;
+  }
+
   @override
-  OfflineEntry? readyEntry(String itemId) => _entries[jellyfinIdKey(itemId)];
+  OfflineEntry? readyEntry(String itemId) {
+    final entry = _entries[jellyfinIdKey(itemId)];
+    return entry == null ? null : _now(entry);
+  }
 
   @override
   String filePath(OfflineEntry entry, String name) =>
@@ -965,11 +1027,11 @@ class _ReadyLibrary implements OfflineLibrary {
 
   @override
   OfflineEntry? nextEpisode(OfflineEntry entry) =>
-      offlineNeighbors(_entries.values, entry).next;
+      offlineNeighbors(_entries.values.map(_now), entry).next;
 
   @override
   OfflineEntry? previousEpisode(OfflineEntry entry) =>
-      offlineNeighbors(_entries.values, entry).previous;
+      offlineNeighbors(_entries.values.map(_now), entry).previous;
 
   @override
   String? assetPath(String url) => _assets[url];

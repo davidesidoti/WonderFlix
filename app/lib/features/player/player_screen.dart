@@ -11,7 +11,6 @@ import 'package:logging/logging.dart';
 import '../../app/motion.dart';
 import '../../app/navigation.dart';
 import '../../app/providers.dart';
-import '../../core/jellyfin/api_exception.dart';
 import '../../core/jellyfin/item_models.dart';
 import '../../core/jellyfin/json_fields.dart';
 import '../../core/media_session/media_session.dart';
@@ -19,6 +18,7 @@ import '../../core/party_channel/party_channel_models.dart';
 import '../../core/platform/host_platform.dart';
 import '../../core/social/rating_models.dart';
 import '../../core/syncplay/syncplay_models.dart';
+import '../../core/video/video_engine.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../detail/primary_action.dart';
 import '../library/item_labels.dart';
@@ -845,11 +845,11 @@ class _PlayerScreenState extends ConsumerState<PlayerScreen> {
     }
   }
 
-  /// Il file scaricato non si apre e il server risponde. Da usare nel `build`.
+  /// Il file scaricato non si apre, e il server ha ancora il titolo: ha
+  /// preparato lo streaming, è il motore che non l'ha aperto. Altrimenti la
+  /// copia può essere l'unica rimasta. Da usare nel `build`.
   bool _canDownloadAgain(PlayerViewState view) {
-    final error = view.streamError;
-    return error != null &&
-        error is! ServerUnreachableException &&
+    return view.streamError is EngineOpenException &&
         view.item != null &&
         ref.watch(canDownloadOfflineProvider);
   }

@@ -138,11 +138,12 @@ Limiti da dire nell'interfaccia:
 
 ## 10. Interfaccia
 
-Bozza: [`2026-12-27-offline-bozze/scaricati.html`](2026-12-27-offline-bozze/scaricati.html), **da approvare** prima del piano C. Punti fermi:
+Bozza: [`2026-12-27-offline-bozze/scaricati.html`](2026-12-27-offline-bozze/scaricati.html), **approvata dall'utente il 2026-12-28**. Punti fermi:
 
 - **Pulsante Scarica** nella scheda del film, su ogni episodio, sulla stagione e sulla serie. Stati: scarica, in coda, anello con la percentuale, scaricato, errore.
 - **Dialogo** per stagioni e serie: "Tutti (24 episodi, 29 GB)" o "Solo i non visti (9 episodi, 11 GB)", con lo spazio libero.
-- **Pagina Scaricati** nel menu: in cima lo spazio usato e quello libero, poi "In corso" con pausa e annulla, poi film e serie. La serie si apre sugli episodi. Cancellazione singola, di una stagione, di una serie o di tutti i visti, sempre con conferma.
+- Sul telefono, dove c'è Scarica, Consiglia sta nel "⋯": sette azioni non ci starebbero.
+- **Pagina Scaricati** nel menu (sul PC sotto i 1200 px nel menu del profilo): in cima lo spazio usato e quello libero, poi "In corso" con pausa e annulla, poi film e serie. La serie si apre sugli episodi. Cancellazione singola, di una stagione, di una serie o di tutti i visti, sempre con conferma.
 - **Impostazioni:** solo Wi-Fi (telefono), spazio usato, "Cancella tutti gli scaricati".
 
 ## 11. Piani

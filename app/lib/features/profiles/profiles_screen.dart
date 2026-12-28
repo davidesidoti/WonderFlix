@@ -102,12 +102,17 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
 
   Future<void> _open(StoredProfile profile) async {
     if (_opening != null || _managing) return;
-    if (profile.expired) {
-      _session.relogin(profile.userId);
-      return;
-    }
     setState(() => _opening = profile.userId);
     try {
+      // Con dei titoli scaricati si prova lo stesso: senza rete si guardano
+      // quelli; con la rete il server risponde 401 e si rifà l'accesso.
+      if (profile.expired &&
+          !await ref
+              .read(offlineControllerProvider.notifier)
+              .hasReady(profile.userId)) {
+        _session.relogin(profile.userId);
+        return;
+      }
       await _session.openProfile(profile.userId);
     } finally {
       if (mounted) setState(() => _opening = null);
@@ -117,11 +122,10 @@ class _ProfilesScreenState extends ConsumerState<ProfilesScreen> {
   Future<void> _remove(StoredProfile profile) async {
     final l = AppLocalizations.of(context);
     final device = ref.read(deviceKindProvider).name;
-    final offline = ref.read(offlineAvailableProvider)
-        ? await ref
-            .read(offlineControllerProvider.notifier)
-            .summary(profile.userId)
-        : (count: 0, bytes: 0);
+    // Aspetta che il disco sia letto: quello che si cancella si dice sempre.
+    final offline = await ref
+        .read(offlineControllerProvider.notifier)
+        .summary(profile.userId);
     if (!mounted) return;
     final confirmed = await showWfConfirmDialog(
       context,

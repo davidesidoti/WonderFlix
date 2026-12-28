@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wonderflix/app/motion.dart';
 import 'package:wonderflix/app/theme.dart';
+import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/core/platform/device_kind.dart';
 import 'package:wonderflix/core/storage/profile_store.dart';
 import 'package:wonderflix/features/auth/profiles_state.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
+import 'package:wonderflix/features/offline/offline_controller.dart';
 import 'package:wonderflix/features/profiles/profiles_screen.dart';
 import 'package:wonderflix/ui/staggered_entrance.dart';
 import 'package:wonderflix/ui/tv_focusable.dart';
@@ -18,6 +20,7 @@ import 'package:wonderflix/ui/wf_buttons.dart';
 
 import '../../support/avatar_fakes.dart';
 import '../../support/fake_session_controller.dart';
+import '../../support/offline_fakes.dart';
 import '../../support/profile_fakes.dart';
 import '../../support/pump_app.dart';
 
@@ -169,6 +172,34 @@ void main() {
     await tester.pump();
     expect(session.reloginProfiles, ['u2']);
     expect(session.openedProfiles, isEmpty);
+  });
+
+  testWidgets('con dei titoli scaricati: scaduto si apre lo stesso, e Rimuovi '
+      'dice cosa si cancella', (tester) async {
+    final store = FakeOfflineStore()
+      ..entries['u2/m1'] = testOfflineEntry(
+              status: OfflineStatus.ready, userId: 'u2')
+          .copyWith(receivedBytes: 3200000000)
+      ..intact.add('u2/m1');
+    await pumpProfiles(tester, [
+      mario,
+      testProfile(userId: 'u2', name: 'Luigi', expired: true),
+    ], overrides: [
+      offlineServicesProvider.overrideWith((ref) async =>
+          OfflineServices(store: store, transfer: FakeOfflineTransfer())),
+    ]);
+    await tester.tap(find.text('Luigi'));
+    await tester.pumpAndSettle();
+    expect(session.openedProfiles, ['u2']);
+    expect(session.reloginProfiles, isEmpty);
+
+    await tester.tap(find.text('Gestisci profili'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsLabel('Rimuovi Luigi'));
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('Verrà cancellato anche 1 titolo scaricato (3,2 GB)'),
+        findsOneWidget);
   });
 
   testWidgets('"Aggiungi profilo": il login per un profilo nuovo',

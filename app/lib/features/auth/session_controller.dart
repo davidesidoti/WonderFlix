@@ -252,61 +252,64 @@ class SessionController extends Notifier<SessionState> {
     _apply(_afterLeaving());
   }
 
-  /// Un'uscita in corso: il 401 della sua richiesta (token già scaduto) non
-  /// apre l'accesso del profilo che si sta togliendo.
-  bool _leaving = false;
+  /// Il profilo che si sta togliendo: il 401 della sua uscita (token già
+  /// scaduto) non apre il suo accesso.
+  String? _leaving;
 
   /// "Esci" (spec K §9.5): il profilo aperto si toglie dal PC, con le sue
-  /// preferenze.
+  /// preferenze e i suoi titoli scaricati.
   Future<void> logout() async {
-    _leaving = true;
-    final String? removed;
-    try {
-      final active = _auth.activeUserId;
-      if (active != null) {
-        await _forgetPush(active);
-        await _sendProgress();
-      }
-      removed = await _auth.logout();
-    } finally {
-      _leaving = false;
+    final active = _auth.activeUserId;
+    if (active == null) {
+      await _auth.logout();
+      _apply(_afterLeaving());
+      return;
     }
-    // Lo stato cambia subito, senza aspettare le preferenze: la shell non
-    // mostra un fotogramma con quelle del PC.
-    _apply(_afterLeaving());
-    if (removed != null) {
-      await _forgetOffline(removed);
-      await _forgetPreferences(removed);
-    }
+    // `AuthService.logout` toglie il profilo aperto in quel momento: se
+    // intanto se ne è aperto un altro si toglie lo stesso quello di prima.
+    await _remove(
+        active,
+        () => _auth.isActive(active)
+            ? _auth.logout()
+            : _auth.removeProfile(active));
   }
 
-  /// "Rimuovi" in "Gestisci profili" (spec K §9.4), con le preferenze.
-  /// Togliere il profilo aperto è un'uscita; togliere un altro profilo
-  /// lascia aperto quello che c'è.
-  Future<void> removeProfile(String userId) async {
-    final active = _auth.activeUserId;
+  /// "Rimuovi" in "Gestisci profili" (spec K §9.4), con le preferenze e i
+  /// titoli scaricati. Togliere il profilo aperto è un'uscita; togliere un
+  /// altro profilo lascia aperto quello che c'è.
+  Future<void> removeProfile(String userId) =>
+      _remove(userId, () => _auth.removeProfile(userId));
+
+  Future<void> _remove(String userId, Future<void> Function() remove) async {
+    bool isOther(SessionState session) {
+      final current = session.userId;
+      return current != null && jellyfinIdKey(current) != jellyfinIdKey(userId);
+    }
+
+    final before = state;
     // Solo l'uscita ignora i 401: quelli del profilo aperto, mentre se ne
     // toglie un altro, valgono come sempre.
-    final leaving =
-        active != null && jellyfinIdKey(active) == jellyfinIdKey(userId);
-    final current = state;
-    final elsewhere = current is SessionSignedIn &&
-        jellyfinIdKey(current.user.id) != jellyfinIdKey(userId);
-    if (leaving) _leaving = true;
+    final leaving = _auth.isActive(userId);
+    if (leaving) _leaving = userId;
     try {
       await _forgetPush(userId);
       if (leaving) await _sendProgress();
-      await _auth.removeProfile(userId);
+      await remove();
     } finally {
-      if (leaving) _leaving = false;
+      if (leaving) _leaving = null;
     }
-    if (elsewhere) {
-      // Tolto un altro profilo da una sessione: lo stato resta quello che
-      // è, anche l'accesso aperto da un 401 nel frattempo.
+    final now = state;
+    if (isOther(before) ||
+        isOther(now) ||
+        (now is SessionSignedOut && !identical(now, before))) {
+      // Tolto un altro profilo da una sessione, o nel frattempo si è andati
+      // altrove (un altro profilo, un accesso, un 401): lo stato resta quello
+      // che è.
       _publishProfiles();
     } else {
-      // Subito, come per "Esci": senza l'ultimo profilo, nessun "Chi
-      // guarda?" vuoto mentre si cancellano le preferenze.
+      // Subito, senza aspettare le preferenze: la shell non mostra un
+      // fotogramma con quelle del PC, e senza l'ultimo profilo non c'è un "Chi
+      // guarda?" vuoto.
       _apply(_afterLeaving());
     }
     await _forgetOffline(userId);
@@ -441,7 +444,7 @@ class SessionController extends Notifier<SessionState> {
   /// Un 401 durante la sessione: il profilo è scaduto e rifà l'accesso.
   void _onUnauthorized() {
     final current = state;
-    if (current is! SessionSignedIn || _leaving) return;
+    if (current is! SessionSignedIn || current.user.id == _leaving) return;
     unawaited(_auth.markActiveExpired().then((_) => _publishProfiles(),
         onError: (Object error) =>
             _log.warning('profilo non segnato: ${error.runtimeType}')));

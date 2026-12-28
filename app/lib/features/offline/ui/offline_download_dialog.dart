@@ -105,7 +105,9 @@ class _Selection {
     for (final (:item, bytes: size) in episodes) {
       final entry = entries[jellyfinIdKey(item.id)];
       bytes += math.max(0, size - (entry?.receivedBytes ?? 0));
-      if (!(entry?.prepared ?? false)) newBytes += size;
+      if (entry == null || !OfflineController.reservesSpace(entry)) {
+        newBytes += size;
+      }
     }
   }
 
@@ -114,7 +116,7 @@ class _Selection {
   /// Da scaricare ancora: quelli fermi a metà ripartono da dove erano.
   int bytes = 0;
 
-  /// Senza gli episodi già preparati: il loro spazio è già contato in
+  /// Senza gli episodi già aggiunti: il loro spazio è già contato in
   /// [OfflineController.spaceNeeded].
   int newBytes = 0;
 
@@ -137,7 +139,11 @@ class _DownloadBodyState extends ConsumerState<_DownloadBody> {
 
   void _download(_Selection selection) {
     unawaited(ref.read(offlineControllerProvider.notifier).download(
-        [for (final episode in selection.episodes) episode.item]));
+        [for (final episode in selection.episodes) episode.item],
+        sizes: {
+          for (final episode in selection.episodes)
+            episode.item.id: episode.bytes,
+        }));
     Navigator.of(context).pop(true);
   }
 

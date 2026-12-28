@@ -33,6 +33,9 @@ class OfflineProgressQueue extends Notifier<void> {
   /// Le scritture dello stesso file si fanno una alla volta.
   Future<void> _saving = Future.value();
   Future<void>? _syncing;
+
+  /// Chiesto durante un invio: se ne fa un altro alla fine.
+  bool _again = false;
   Timer? _retry;
 
   /// Preso subito: l'ultimo [record] arriva quando l'app si sta chiudendo e i
@@ -50,7 +53,7 @@ class OfflineProgressQueue extends Notifier<void> {
       if (previous?.userId != userId) {
         unawaited(_onUser(userId));
       } else if (previous is SessionOffline && session is SessionSignedIn) {
-        unawaited(sync());
+        unawaited(catchUp());
       }
     });
     ref.onDispose(() => _retry?.cancel());
@@ -76,20 +79,39 @@ class OfflineProgressQueue extends Notifier<void> {
   Map<String, OfflineProgress> _of(String userId) =>
       _pending[jellyfinIdKey(userId)] ??= {};
 
-  /// Anche senza rete: qui [sync] non fa niente.
+  /// Mette alla pari i titoli scaricati e il server: all'accesso, al ritorno
+  /// della rete, dopo che gli eventi del server si sono interrotti. Prima si
+  /// manda quello che manca al server, poi si legge quello che manca qui.
+  Future<void> catchUp() async {
+    final userId = ref.read(sessionControllerProvider).userId;
+    if (userId != null) await _onUser(userId);
+  }
+
+  /// Anche senza rete: qui [sync] e la lettura non fanno niente.
   Future<void> _onUser(String userId) async {
+    if (await _store == null) return;
     await _load(userId);
-    if (!ref.mounted || _of(userId).isEmpty) return;
+    if (!ref.mounted) return;
+    final controller = ref.read(offlineControllerProvider.notifier);
     // Il server non li sa ancora: "Riprendi" deve partire da qui.
+    final saved = {
+      for (final progress in _of(userId).values)
+        progress: await controller.userDataOf(userId, progress.itemId),
+    };
+    if (!ref.mounted) return;
     if (ref.read(sessionControllerProvider).userId == userId) {
       final overrides = ref.read(userDataOverridesProvider);
       ref.read(userDataOverridesProvider.notifier).applyAll({
-        for (final progress in _of(userId).values)
-          progress.itemId: progress
-              .applyTo(overrides[progress.itemId] ?? const UserItemData()),
+        for (final MapEntry(key: progress, value: data) in saved.entries)
+          progress.itemId: progress.applyTo(overrides[progress.itemId] ??
+              data ??
+              const UserItemData()),
       });
     }
     await sync();
+    if (!ref.mounted || !_signedInAs(userId)) return;
+    await controller.refreshUserData(
+        except: (itemId) => _of(userId).containsKey(jellyfinIdKey(itemId)));
   }
 
   /// Dove si è arrivati adesso in [item]. Non lancia.
@@ -127,8 +149,21 @@ class OfflineProgressQueue extends Notifier<void> {
 
   /// Manda i progressi dell'utente attuale. Non lancia; quello che non passa
   /// resta per la prossima volta.
-  Future<void> sync() =>
-      _syncing ??= _sync().whenComplete(() => _syncing = null);
+  Future<void> sync() {
+    final running = _syncing;
+    if (running != null) {
+      // Può essere di un altro profilo, o già oltre l'ultimo progresso.
+      _again = true;
+      return running;
+    }
+    return _syncing = () async {
+      do {
+        _again = false;
+        await _sync();
+      } while (_again);
+    }()
+        .whenComplete(() => _syncing = null);
+  }
 
   Future<void> _sync() async {
     if (!ref.mounted) return;
@@ -143,7 +178,7 @@ class OfflineProgressQueue extends Notifier<void> {
         in Map.of(_of(userId)).entries) {
       if (!ref.mounted || !_signedInAs(userId)) return;
       try {
-        await _send(userId, progress);
+        if (!await _send(userId, progress)) return;
       } on NotFoundException {
         _log.info('progresso di un titolo che non è più sul server');
       } on ApiException catch (error) {
@@ -165,9 +200,11 @@ class OfflineProgressQueue extends Notifier<void> {
     return session is SessionSignedIn && session.user.id == userId;
   }
 
-  Future<void> _send(String userId, OfflineProgress progress) async {
+  /// `false` se intanto il profilo è cambiato: il client ha un altro token.
+  Future<bool> _send(String userId, OfflineProgress progress) async {
     final itemId = progress.itemId;
     final server = await ref.read(playbackApiProvider).userData(userId, itemId);
+    if (!ref.mounted || !_signedInAs(userId)) return false;
     final last = server.lastPlayedDate;
     final UserItemData result;
     if (last != null && last.isAfter(progress.at)) {
@@ -181,14 +218,15 @@ class OfflineProgressQueue extends Notifier<void> {
             lastPlayed: progress.at,
           );
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted) return true;
     // Alla prossima apertura senza rete la coda sarà vuota: lo sa il titolo.
     await ref
         .read(offlineControllerProvider.notifier)
         .rememberUserData(userId, itemId, result);
-    if (!ref.mounted || !_signedInAs(userId)) return;
+    if (!ref.mounted || !_signedInAs(userId)) return true;
     ref.read(userDataOverridesProvider.notifier).apply(itemId, result);
     ref.read(userDataRevisionProvider.notifier).bump();
+    return true;
   }
 
   void _retryLater() {

@@ -665,7 +665,8 @@ void main() {
       ...movieJson('m1'),
       'UserData': {'PlaybackPositionTicks': 600000000, 'PlayedPercentage': 10.0},
     });
-    await start();
+    final controller = await start();
+    await controller.refreshUserData();
     expect(store.entries['u1/m1']!.item.userData.playbackPosition,
         const Duration(minutes: 1));
     expect(

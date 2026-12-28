@@ -61,7 +61,7 @@ Future<void> _delete(
     ProviderContainer container, List<OfflineEntry> entries) async {
   await container
       .read(offlineControllerProvider.notifier)
-      .delete([for (final entry in entries) entry.itemId]);
+      .deleteEntries(entries);
   container.invalidate(offlineSpaceProvider);
 }
 
@@ -70,7 +70,7 @@ Future<void> _delete(
 Future<void> confirmLogout(BuildContext context, WidgetRef ref) async {
   final session = ref.read(sessionControllerProvider.notifier);
   final userId = ref.read(sessionControllerProvider).userId;
-  if (ref.read(offlineAvailableProvider) && userId != null) {
+  if (userId != null) {
     final l = AppLocalizations.of(context);
     final (:count, :bytes) = await ref
         .read(offlineControllerProvider.notifier)

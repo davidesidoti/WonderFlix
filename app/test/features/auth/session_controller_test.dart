@@ -867,6 +867,28 @@ void main() {
       expect(state(), isA<SessionOffline>());
     });
 
+    test('un altro profilo aperto durante l\'uscita: si toglie solo il primo',
+        () async {
+      const luigi = JellyfinUser(id: 'u2', name: 'Luigi');
+      store.entries['u2/m1'] = testOfflineEntry(
+          status: OfflineStatus.ready, itemId: 'm1', userId: 'u2');
+      store.intact.add('u2/m1');
+      signIn(testUser);
+      when(() => auth.openProfile('u2')).thenAnswer((_) async {
+        active = 'u2';
+        return const RestoredSession(luigi);
+      });
+      when(() => auth.removeProfile('u1')).thenAnswer((_) async {});
+      final leaving = controller().logout();
+      controller().switchProfile();
+      final opening = controller().openProfile('u2');
+      await Future.wait([leaving, opening]);
+      verifyNever(() => auth.logout());
+      verify(() => auth.removeProfile('u1')).called(1);
+      expect((state() as SessionSignedIn).user, luigi);
+      expect(store.entries.keys, ['u2/m1']);
+    });
+
     test('uscendo si cancellano; quelli degli altri restano', () async {
       store.entries['u2/m1'] = testOfflineEntry(
           status: OfflineStatus.ready, itemId: 'm1', userId: 'u2');

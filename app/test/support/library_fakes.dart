@@ -70,6 +70,9 @@ class FakeLibraryApi implements LibraryApi {
   /// rispondere (i dettagli dei titoli in coda arrivano dopo).
   Completer<void>? itemsByIdsGate;
 
+  /// Chiamata a ogni richiesta di [itemsByIds].
+  void Function()? onItemsByIds;
+
   /// Se valorizzato, [items] aspetta il completer che restituisce per la
   /// richiesta (per far arrivare le risposte fuori ordine).
   Completer<void>? Function(ItemQuery query)? itemsGateFor;
@@ -212,6 +215,7 @@ class FakeLibraryApi implements LibraryApi {
   Future<List<JellyfinItem>> itemsByIds(
       String userId, List<String> ids) async {
     itemsByIdsCalls.add(ids);
+    onItemsByIds?.call();
     final gate = itemsByIdsGate;
     if (gate != null) await gate.future;
     return _answer(() => [

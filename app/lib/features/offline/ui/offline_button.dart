@@ -99,7 +99,8 @@ class _OfflineButtonState extends ConsumerState<OfflineButton> {
         unawaited(_showNoSpace(needed, free));
         return;
       }
-      await controller.download([widget.item]);
+      await controller.download([widget.item],
+          sizes: {widget.item.id: ?bytes});
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -191,7 +192,7 @@ class _OfflineButtonState extends ConsumerState<OfflineButton> {
           await confirmDeleteOffline(this.context, ref, [current],
               name: offlineTitle(widget.item));
         } else {
-          unawaited(controller.delete([id]));
+          unawaited(controller.deleteEntries([current]));
         }
       case _MenuChoice.open:
         unawaited(this.context.push(downloadedRoute));

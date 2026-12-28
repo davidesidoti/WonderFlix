@@ -1067,6 +1067,16 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('il titolo non è più sul server: la copia non si butta',
+        (tester) async {
+      engine.failOpens = 1;
+      playback.error = const NotFoundException();
+      await pumpPlayer(tester, overrides: overrides());
+      expect(find.text('Il file scaricato non si apre.'), findsOneWidget);
+      expect(find.text('Scarica di nuovo'), findsNothing);
+      await unmount(tester);
+    });
+
     testWidgets('senza il permesso di scaricare: solo il testo',
         (tester) async {
       engine.failOpens = 3;

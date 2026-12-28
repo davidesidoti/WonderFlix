@@ -37,7 +37,8 @@ class FakeOfflineController extends OfflineController {
   }
 
   @override
-  Future<void> download(List<JellyfinItem> items) async {
+  Future<void> download(List<JellyfinItem> items,
+      {Map<String, int> sizes = const {}}) async {
     downloads.add([for (final item in items) item.id]);
     for (final item in items) {
       put(OfflineEntry(
@@ -60,6 +61,10 @@ class FakeOfflineController extends OfflineController {
     resumed.add(itemId);
     _change(itemId, OfflineStatus.queued);
   }
+
+  @override
+  Future<void> deleteEntries(Iterable<OfflineEntry> entries) =>
+      delete([for (final entry in entries) entry.itemId]);
 
   @override
   Future<void> delete(Iterable<String> itemIds) async {

@@ -6,6 +6,7 @@ import '../../app/providers.dart';
 import '../../core/jellyfin/server_events.dart';
 import '../../core/jellyfin/web_event_socket.dart';
 import '../auth/session_controller.dart';
+import '../offline/offline_progress_queue.dart';
 import 'library_providers.dart';
 import 'user_data.dart';
 
@@ -58,6 +59,8 @@ final serverEventsBindingProvider = Provider<void>((ref) {
         // Durante la disconnessione potremmo aver perso degli eventi.
         ref.read(userDataOverridesProvider.notifier).clear();
         ref.read(libraryRevisionProvider.notifier).bump();
+        // Anche quelli dei titoli scaricati.
+        unawaited(ref.read(offlineProgressQueueProvider.notifier).catchUp());
       default:
         break;
     }

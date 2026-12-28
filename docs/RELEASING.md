@@ -102,6 +102,16 @@ Prima di ogni release, su un utente di prova:
 - [ ] Ripresa dal minutaggio; stato "visto" sincronizzato con jellyfin-web.
 - [ ] Ripiego sulla transcodifica (forzato: `--dart-define=wfBreakDirectPlay=true`).
 - [ ] Salta intro, prossimo episodio, trickplay.
+- [ ] **Titoli scaricati (Android, Windows, Linux):**
+  - [ ] Scarica un film dalla scheda: dimensione, anello con la percentuale, "Scaricato". Su Android la notifica ha avanzamento e Pausa.
+  - [ ] Scarica una stagione: "Solo i non visti" e "Tutti" con numero e peso giusti; gli episodi già scaricati non si contano.
+  - [ ] Android: schermo spento per oltre 10 minuti (sopra e sotto Android 14); passaggio Wi-Fi → dati con "solo Wi-Fi" acceso; telefono riavviato a metà (riprende aprendo l'app); app tolta dai recenti.
+  - [ ] PC: app chiusa a metà e riaperta: riprende da dove era.
+  - [ ] Modalità aereo e app riaperta: si apre su Scaricati. Un film con PGS e uno con ASS, tracce audio, anteprime della barra, salto dell'intro, episodio successivo.
+  - [ ] Rete tornata durante un video: non si ferma; uscendo, "Di nuovo online" e la posizione arriva a jellyfin-web.
+  - [ ] Episodio finito senza rete e poi visto a metà su un altro dispositivo: vale la visione più recente.
+  - [ ] "Esci" e "Rimuovi" dicono quanti titoli si cancellano; quelli degli altri profili restano.
+  - [ ] TV e browser: nessun pulsante Scarica, nessuna voce Scaricati.
 - [ ] Login con password e con Quick Connect; sessione scaduta.
 - [ ] Quick Connect (app 0.34.0): codice generato sulla TV confermato da Impostazioni → Account su Windows/web; codice sbagliato; Quick Connect spento.
 - [ ] Profili: aggiornamento dalla 0.10 senza rifare l'accesso (la sessione diventa il primo profilo, con il suo nome nel menu).
