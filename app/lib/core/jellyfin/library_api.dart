@@ -360,6 +360,25 @@ class LibraryApi {
               body: {'PlaybackPositionTicks': ticks}),
           UserItemData.fromJson);
 
+  /// Una visione fatta senza server, con la sua data. [played] `false` non
+  /// si manda: un titolo già visto lo resta.
+  Future<UserItemData> saveProgress(
+    String userId,
+    String itemId, {
+    required int positionTicks,
+    required bool played,
+    required DateTime lastPlayed,
+  }) async =>
+      parseJson(
+          await _http.post('/UserItems/$itemId/UserData', query: {
+            'userId': userId,
+          }, body: {
+            'PlaybackPositionTicks': positionTicks,
+            if (played) 'Played': true,
+            'LastPlayedDate': lastPlayed.toUtc().toIso8601String(),
+          }),
+          UserItemData.fromJson);
+
   Future<UserItemData> _toggle(String path, String userId, bool on) async {
     final query = {'userId': userId};
     final data = on

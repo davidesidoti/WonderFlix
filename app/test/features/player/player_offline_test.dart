@@ -11,6 +11,7 @@ import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/library/library_providers.dart';
 import 'package:wonderflix/features/library/user_data.dart';
 import 'package:wonderflix/features/offline/offline_playback.dart';
+import 'package:wonderflix/features/offline/offline_progress_queue.dart';
 import 'package:wonderflix/features/player/playback_service.dart';
 import 'package:wonderflix/features/player/player_controller.dart';
 import 'package:wonderflix/features/player/player_providers.dart';
@@ -49,7 +50,25 @@ class _SilentLibraryApi extends FakeLibraryApi {
       Completer<UserItemData>().future;
 }
 
+/// Coda dei progressi che registra le chiamate del player.
+class _RecordingQueue extends OfflineProgressQueue {
+  final records = <({String itemId, Duration position, bool watched})>[];
+  int syncs = 0;
+
+  @override
+  void build() {}
+
+  @override
+  Future<void> record(String userId, JellyfinItem item, Duration position,
+          {bool watched = false}) async =>
+      records.add((itemId: item.id, position: position, watched: watched));
+
+  @override
+  Future<void> sync() async => syncs++;
+}
+
 void main() {
+  late _RecordingQueue progress;
   late FakeLibraryApi library;
   late FakePlaybackApi playback;
   late FakeVideoEngine engine;
@@ -63,6 +82,7 @@ void main() {
     playback = FakePlaybackApi();
     engine = FakeVideoEngine()..engineTracks = testEngineTracks;
     offline = FakeOfflineLibrary([readyOfflineEntry()]);
+    progress = _RecordingQueue();
   });
 
   void goOffline() {
@@ -82,6 +102,7 @@ void main() {
           authorization: () => 'MediaBrowser Token="t1"',
         )),
         offlineLibraryProvider.overrideWithValue(offline),
+        offlineProgressQueueProvider.overrideWith(() => progress),
         videoEngineFactoryProvider.overrideWithValue(() => engine),
         playerSettingsProvider.overrideWith(FakePlayerSettings.new),
         playerVolumeProvider.overrideWith(FakePlayerVolume.new),
@@ -359,6 +380,37 @@ void main() {
       expect(container.read(userDataOverridesProvider)['m1']?.played, isTrue);
       expect(container.read(userDataRevisionProvider), 1);
     });
+  });
+
+  test('dal disco: la posizione si salva ogni 10 secondi e alla chiusura', () {
+    fakeAsync((async) {
+      goOffline();
+      final container = mount();
+      async.flushMicrotasks();
+      engine.emitPosition(const Duration(minutes: 5));
+      async.elapse(const Duration(seconds: 25));
+      expect(progress.records, hasLength(2));
+      expect(progress.records.last,
+          (itemId: 'm1', position: const Duration(minutes: 5), watched: false));
+      engine.emitPosition(const Duration(minutes: 6));
+      unawaited(container
+          .read(playerControllerProvider(args).notifier)
+          .close(watched: true));
+      async.elapse(const Duration(seconds: 30));
+      // Una sola in più, e nessuna dopo la chiusura.
+      expect(progress.records, hasLength(3));
+      expect(progress.records.last,
+          (itemId: 'm1', position: const Duration(minutes: 6), watched: true));
+      expect(progress.syncs, 1);
+    });
+  });
+
+  test('in streaming la coda dei progressi non si usa', () async {
+    offline.entries.clear();
+    final (controller, _) = await start();
+    await controller.close();
+    expect(progress.records, isEmpty);
+    expect(progress.syncs, 0);
   });
 
   test('chiusura con la rete: "visto" e dati del server', () async {

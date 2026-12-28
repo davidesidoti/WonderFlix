@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 
 import '../jellyfin/json_fields.dart';
 import 'offline_models.dart';
+import 'offline_progress.dart';
 import 'offline_store.dart';
 
 final _log = Logger('offline');
@@ -163,6 +164,36 @@ class FileOfflineStore implements OfflineStore {
 
   Future<void> _remove(Directory directory) async {
     if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  File _progressFile(String userId) => File(
+      '${_userDirectory(userId).path}${Platform.pathSeparator}progress.json');
+
+  @override
+  Future<List<OfflineProgress>> loadProgress(String userId) async {
+    final file = _progressFile(userId);
+    try {
+      if (!await file.exists()) return const [];
+      return [
+        for (final json in jsonDecode(await file.readAsString()) as List)
+          OfflineProgress.fromJson(json as Map<String, dynamic>),
+      ];
+    } on Object catch (error) {
+      _log.warning('progressi non leggibili: ${error.runtimeType}');
+      return const [];
+    }
+  }
+
+  @override
+  Future<void> saveProgress(
+      String userId, List<OfflineProgress> progress) async {
+    final file = _progressFile(userId);
+    await file.parent.create(recursive: true);
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(
+        jsonEncode([for (final entry in progress) entry.toJson()]),
+        flush: true);
+    await temporary.rename(file.path);
   }
 
   @override

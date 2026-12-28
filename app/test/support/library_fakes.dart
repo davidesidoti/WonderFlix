@@ -268,6 +268,28 @@ class FakeLibraryApi implements LibraryApi {
   Future<Map<String, dynamic>> itemJson(String userId, String itemId) =>
       _answer(() => itemJsonById[itemId] ?? (throw const NotFoundException()));
 
+  /// Progressi ricevuti da [saveProgress].
+  final savedProgress =
+      <({String itemId, int ticks, bool played, DateTime at})>[];
+
+  @override
+  Future<UserItemData> saveProgress(String userId, String itemId,
+          {required int positionTicks,
+          required bool played,
+          required DateTime lastPlayed}) =>
+      _answer(() {
+        savedProgress.add((
+          itemId: itemId,
+          ticks: positionTicks,
+          played: played,
+          at: lastPlayed,
+        ));
+        return UserItemData(
+            playbackPositionTicks: positionTicks,
+            played: played,
+            lastPlayedDate: lastPlayed);
+      });
+
   /// Info tecniche per id; un titolo assente è 404.
   final Map<String, ItemMediaInfo> mediaInfoById = {};
 

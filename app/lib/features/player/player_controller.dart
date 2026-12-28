@@ -12,6 +12,7 @@ import '../../core/video/video_engine.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
 import '../offline/offline_playback.dart';
+import '../offline/offline_progress_queue.dart';
 import 'playback_authority.dart';
 import 'playback_service.dart';
 import 'player_providers.dart';
@@ -168,6 +169,10 @@ class PlayerController extends Notifier<PlayerViewState> {
   late PlaybackApi _api;
   late LibraryApi _library;
   late OfflineLibrary _offline;
+  late OfflineProgressQueue _offlineProgress;
+
+  /// Salva ogni tanto dove si è in un titolo scaricato.
+  Timer? _localProgress;
   late String _userId;
   late UserDataOverrides _overrides;
   late UserDataRevision _userDataRevision;
@@ -239,6 +244,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     _api = ref.read(playbackApiProvider);
     _library = ref.read(libraryApiProvider);
     _offline = ref.read(offlineLibraryProvider);
+    _offlineProgress = ref.read(offlineProgressQueueProvider.notifier);
     _userId = ref.read(currentUserIdProvider);
     _overrides = ref.read(userDataOverridesProvider.notifier);
     _userDataRevision = ref.read(userDataRevisionProvider.notifier);
@@ -358,6 +364,11 @@ class PlayerController extends Notifier<PlayerViewState> {
         if (stale()) return;
       }
       if (localError != null) _streamOnly = true;
+      _localProgress?.cancel();
+      _localProgress = plan.isLocal
+          ? Timer.periodic(localProgressInterval,
+              (_) => unawaited(_recordLocal(item, _engine.position)))
+          : null;
       // Quello che c'è sul disco vale subito; il server, se risponde, lo
       // aggiorna dopo ([_loadExtras]).
       final entry = _extrasRequested ? null : downloaded?.entry;
@@ -900,6 +911,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     unawaited(_autoSkips.close());
     final item = _view.item;
     final position = _engine.position;
+    _localProgress?.cancel();
     final reporter = _reporter;
     _reporter = null;
     for (final subscription in _subscriptions) {
@@ -925,10 +937,19 @@ class PlayerController extends Notifier<PlayerViewState> {
   /// senza rete la richiesta può restare appesa.
   static const localCloseTimeout = Duration(seconds: 3);
 
+  /// Quanto si può perdere se l'app si chiude di colpo senza rete.
+  static const localProgressInterval = Duration(seconds: 10);
+
+  Future<void> _recordLocal(JellyfinItem item, Duration position,
+          {bool watched = false}) =>
+      _offlineProgress.record(_userId, item, position, watched: watched);
+
   /// Come in streaming, ma la stima locale vale subito e resta anche se il
   /// server non risponde (compreso il "visto").
   Future<void> _closeLocal(JellyfinItem item, Duration position) async {
     final watched = _markWatched;
+    // Prima di ogni attesa del server: se non risponde, resta sul disco.
+    await _recordLocal(item, position, watched: watched);
     try {
       _applyEstimate(item, position, watched: watched);
     } on Object catch (error) {
@@ -939,6 +960,7 @@ class PlayerController extends Notifier<PlayerViewState> {
     }
     await _refreshUserData(item, position,
         watched: watched, timeout: localCloseTimeout);
+    unawaited(_offlineProgress.sync());
   }
 
   /// Segna [item] come visto, dopo il report di fine (che altrimenti

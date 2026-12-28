@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:wonderflix/core/offline/offline_models.dart';
+import 'package:wonderflix/core/offline/offline_progress.dart';
 import 'package:wonderflix/core/offline/offline_store.dart';
 import 'package:wonderflix/core/offline/offline_transfer.dart';
 
@@ -92,6 +93,17 @@ class FakeOfflineStore implements OfflineStore {
     entries.removeWhere((id, _) => id.startsWith(prefix));
     files.removeWhere((path, _) => path.startsWith(prefix));
   }
+
+  final progress = <String, List<OfflineProgress>>{};
+
+  @override
+  Future<List<OfflineProgress>> loadProgress(String userId) async =>
+      progress[userId] ?? const [];
+
+  @override
+  Future<void> saveProgress(
+          String userId, List<OfflineProgress> entries) async =>
+      progress[userId] = entries;
 
   @override
   Future<int> usedBytes(OfflineEntry entry) async => entry.receivedBytes;

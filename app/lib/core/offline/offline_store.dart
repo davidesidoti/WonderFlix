@@ -1,4 +1,5 @@
 import 'offline_models.dart';
+import 'offline_progress.dart';
 
 /// Dove stanno i titoli scaricati: `<radice>/<utente>/<titolo>/`, con
 /// `entry.json`, il video e gli altri file.
@@ -31,6 +32,12 @@ abstract class OfflineStore {
 
   /// Toglie tutto quello che ha scaricato [userId].
   Future<void> deleteUser(String userId);
+
+  /// I progressi di [userId] che il server non ha ancora. Restano anche se il
+  /// titolo si cancella. Un file illeggibile vale come nessuno.
+  Future<List<OfflineProgress>> loadProgress(String userId);
+
+  Future<void> saveProgress(String userId, List<OfflineProgress> progress);
 
   /// Byte occupati dalla voce, download parziale compreso.
   Future<int> usedBytes(OfflineEntry entry);

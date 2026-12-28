@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/platform/host_platform.dart';
 import '../core/platform/tv_provider.dart';
 import '../core/push/notification_taps.dart';
+import '../features/offline/offline_controller.dart';
+import '../features/offline/offline_progress_queue.dart';
 import '../features/auth/session_controller.dart';
 import '../features/settings/appearance_settings.dart';
 import '../features/settings/locale_controller.dart';
@@ -106,6 +108,11 @@ class _WonderflixAppState extends ConsumerState<WonderflixApp> {
           _pendingTapRoute = null;
       }
     });
+    // I titoli scaricati riprendono, e i progressi fatti senza rete partono,
+    // anche se nessuna pagina li mostra. Dove non si scarica non fanno nulla.
+    ref
+      ..listen(offlineControllerProvider.select((s) => s.loaded), (_, _) {})
+      ..watch(offlineProgressQueueProvider);
     // Il watch party apre il player quando il gruppo sceglie cosa guardare.
     ref.watch(watchPartyRoutingProvider);
     final motion = WfMotion(ref.watch(motionLevelProvider));

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wonderflix/core/jellyfin/playback_models.dart';
 import 'package:wonderflix/core/offline/file_offline_store.dart';
 import 'package:wonderflix/core/offline/offline_models.dart';
+import 'package:wonderflix/core/offline/offline_progress.dart';
 
 import '../../support/offline_fakes.dart';
 
@@ -108,6 +109,28 @@ void main() {
     await store.delete(entry);
     await store.delete(entry);
     expect(await store.load(), isEmpty);
+  });
+
+  test('i progressi restano senza il titolo, e un file rotto vale zero',
+      () async {
+    final entry = testOfflineEntry();
+    await store.save(entry);
+    final progress = OfflineProgress.of('m1',
+        position: const Duration(minutes: 40),
+        runtime: const Duration(minutes: 100),
+        at: DateTime.utc(2026, 12, 28));
+    await store.saveProgress('u1', [progress]);
+    await store.delete(entry);
+    expect(await store.load(), isEmpty);
+    final read = (await store.loadProgress('u1')).single;
+    expect(read.toJson(), progress.toJson());
+    expect(await store.loadProgress('u2'), isEmpty);
+    File('${root.path}${Platform.pathSeparator}u1${Platform.pathSeparator}'
+            'progress.json')
+        .writeAsStringSync('[{');
+    expect(await store.loadProgress('u1'), isEmpty);
+    await store.deleteUser('u1');
+    expect(root.listSync(), isEmpty);
   });
 
   test('nomi e id che escono dalla cartella sono rifiutati', () async {
