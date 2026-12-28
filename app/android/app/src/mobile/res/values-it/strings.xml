@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notifica dei download (background_downloader). -->
+    <string name="bg_downloader_cancel">Annulla</string>
+    <string name="bg_downloader_pause">Pausa</string>
+    <string name="bg_downloader_resume">Riprendi</string>
+    <string name="bg_downloader_notification_channel_name">Download</string>
+    <string name="bg_downloader_notification_channel_description">Titoli in download sul dispositivo</string>
+</resources>

@@ -193,9 +193,88 @@ abstract class FlutterTextEditorFix : AsmClassVisitorFactory<InstrumentationPara
     }
 }
 
+// background_downloader 9.8.1: se una ripresa si ferma prima che il server abbia risposto (server
+// spento, tempo scaduto, 401, 503) il pacchetto cancella il file parziale, perché conta i byte
+// solo dopo la risposta: dopo un riavvio del server un film quasi finito ricomincerebbe da capo.
+// Qui, prima di quel conto, si rimettono i byte già verificati, da cui la ripresa voleva partire.
+// Serve solo al mobile: la TV non scarica. Se un nome cambia la build si ferma: allora guardare se
+// DownloadTaskRunner.prepResumeAfterFailure è stato corretto, e in quel caso togliere tutto.
+abstract class BackgroundResumeFix : AsmClassVisitorFactory<InstrumentationParameters.None> {
+    override fun isInstrumentable(classData: ClassData): Boolean =
+        classData.className == "com.bbflight.background_downloader.DownloadTaskRunner"
+
+    override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor {
+        val runner = "com/bbflight/background_downloader/DownloadTaskRunner"
+        val target = "prepResumeAfterFailure"
+        val added = "wonderflixKeepPartialBytes"
+        return object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+            private val missing = mutableSetOf(target, "requiredStartByte:J", "serverAcceptsRanges:Z")
+
+            override fun visitField(
+                access: Int, name: String, descriptor: String, signature: String?, value: Any?,
+            ): FieldVisitor? {
+                missing -= "$name:$descriptor"
+                return super.visitField(access, name, descriptor, signature, value)
+            }
+
+            override fun visitMethod(
+                access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?,
+            ): MethodVisitor? {
+                val method = super.visitMethod(access, name, descriptor, signature, exceptions)
+                if (name != target) return method
+                missing -= target
+                return object : MethodVisitor(Opcodes.ASM9, method) {
+                    override fun visitCode() {
+                        super.visitCode()
+                        visitVarInsn(Opcodes.ALOAD, 0)
+                        visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, added, "()V", false)
+                    }
+                }
+            }
+
+            override fun visitEnd() {
+                check(missing.isEmpty()) {
+                    "background_downloader non ha più $missing: rivedi BackgroundResumeFix in build.gradle.kts"
+                }
+                // if (isResume && startByte == 0L) { startByte = requiredStartByte; serverAcceptsRanges = true }
+                val end = Label()
+                super.visitMethod(Opcodes.ACC_PUBLIC, added, "()V", null, null).run {
+                    visitCode()
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "isResume", "()Z", false)
+                    visitJumpInsn(Opcodes.IFEQ, end)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "getStartByte", "()J", false)
+                    visitInsn(Opcodes.LCONST_0)
+                    visitInsn(Opcodes.LCMP)
+                    visitJumpInsn(Opcodes.IFNE, end)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitFieldInsn(Opcodes.GETFIELD, runner, "requiredStartByte", "J")
+                    visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "setStartByte", "(J)V", false)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitInsn(Opcodes.ICONST_1)
+                    visitFieldInsn(Opcodes.PUTFIELD, runner, "serverAcceptsRanges", "Z")
+                    visitLabel(end)
+                    visitInsn(Opcodes.RETURN)
+                    visitMaxs(4, 1)
+                    visitEnd()
+                }
+                super.visitEnd()
+            }
+        }
+    }
+}
+
 androidComponents {
     onVariants(selector().withFlavor("device" to "tv")) { variant ->
         variant.instrumentation.transformClassesWith(FlutterTextEditorFix::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.setAsmFramesComputationMode(
+            FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS,
+        )
+    }
+    onVariants(selector().withFlavor("device" to "mobile")) { variant ->
+        variant.instrumentation.transformClassesWith(BackgroundResumeFix::class.java, InstrumentationScope.ALL) {}
         variant.instrumentation.setAsmFramesComputationMode(
             FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS,
         )

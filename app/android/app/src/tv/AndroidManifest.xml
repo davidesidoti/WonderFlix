@@ -1,7 +1,24 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <!-- La TV non scarica titoli: via quello che background_downloader e WorkManager aggiungono per
+         farlo in secondo piano. WorkManager resta, perché il plugin lo chiama all'avvio. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove"/>
     <application android:banner="@drawable/banner">
+        <service
+            android:name="com.bbflight.background_downloader.UIDTJobService"
+            tools:node="remove"/>
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            tools:node="remove"/>
+        <receiver
+            android:name="com.bbflight.background_downloader.NotificationReceiver"
+            tools:node="remove"/>
+        <provider
+            android:name="com.bbflight.background_downloader.OpenFileProvider"
+            tools:node="remove"/>
         <activity
             android:name=".MainActivity"
             android:banner="@drawable/banner">

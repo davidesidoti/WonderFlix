@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notifica dei download (background_downloader): gli stessi testi del pacchetto, ripetuti
+         perché lint vuole la lingua predefinita accanto alla traduzione in values-it. -->
+    <string name="bg_downloader_cancel">Cancel</string>
+    <string name="bg_downloader_pause">Pause</string>
+    <string name="bg_downloader_resume">Resume</string>
+    <string name="bg_downloader_notification_channel_name">Downloads</string>
+    <string name="bg_downloader_notification_channel_description">Titles downloading to this device</string>
+</resources>

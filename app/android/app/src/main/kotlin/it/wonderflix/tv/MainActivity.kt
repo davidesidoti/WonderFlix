@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -55,6 +56,12 @@ class MainActivity : FlutterActivity() {
                         ),
                     )
                     "isTv" -> result.success(BuildConfig.IS_TV)
+                    // Spazio per i download (core/offline/free_space_android.dart).
+                    "freeSpace" -> try {
+                        result.success(StatFs(call.argument<String>("path")!!).availableBytes)
+                    } catch (e: Exception) {
+                        result.error("stat_failed", e.toString(), null)
+                    }
                     "installApk" -> try {
                         result.success(installApk(File(call.argument<String>("path")!!)))
                     } catch (e: Exception) {

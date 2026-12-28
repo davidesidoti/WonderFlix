@@ -19,6 +19,8 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,7 +38,7 @@ import io.github.peerless2012.ass.media.widget.AssSubtitleView
 
 /** Un `ExoPlayer` dietro il contratto del canale; gli eventi escono da [emit]. */
 @OptIn(UnstableApi::class)
-class TvPlayer(context: Context, private val id: Int, private val emit: (String, Any?) -> Unit) :
+class TvPlayer(private val context: Context, private val id: Int, private val emit: (String, Any?) -> Unit) :
     Player.Listener {
 
     // ASS/SSA disegnati da libass come nell'app Jellyfin per Android TV: interni (MKV) ed esterni.
@@ -63,7 +65,7 @@ class TvPlayer(context: Context, private val id: Int, private val emit: (String,
     private var view: PlayerView? = null
     private var assView: AssSubtitleView? = null
     @Volatile private var subtitleScale = 1f
-    private var dataSourceFactory: DefaultHttpDataSource.Factory? = null
+    private var dataSourceFactory: DataSource.Factory? = null
     private var mediaItem: MediaItem? = null
     private var awaitingLoad = false
     private var buffering = false
@@ -107,10 +109,12 @@ class TvPlayer(context: Context, private val id: Int, private val emit: (String,
         emit("completed", false)
         awaitingLoad = true
         duration = C.TIME_UNSET
-        dataSourceFactory = DefaultHttpDataSource.Factory()
+        val http = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(headers)
             .setConnectTimeoutMs(HTTP_TIMEOUT_MS)
             .setReadTimeoutMs(HTTP_TIMEOUT_MS)
+        // Per http e https usa la factory qui sopra; apre da sé i `file://` dei titoli scaricati.
+        dataSourceFactory = DefaultDataSource.Factory(context.applicationContext, http)
         mediaItem = MediaItem.Builder()
             .setUri(url)
             .setMimeType(if (url.contains(".m3u8")) MimeTypes.APPLICATION_M3U8 else null)
