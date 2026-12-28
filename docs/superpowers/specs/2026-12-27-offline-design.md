@@ -1,6 +1,6 @@
 # WonderFlix — Guardare senza rete
 
-Data: 2026-12-27. Stato: **da approvare**. La parte iPhone/iPad (§9) dipende dalla prova sul telefono vero.
+Data: 2026-12-27. Stato: **approvata dall'utente il 2026-12-28**. La prova su iPhone (§9) è riuscita lo stesso giorno; resta da vedere se i file ci sono ancora il giorno dopo.
 
 Origine: idea 3 di `docs/IDEE.md` ("Download per la visione offline") e handoff del 2026-09-30.
 
@@ -115,7 +115,7 @@ Oggi `openProfile` chiama `/Users/Me` e senza rete porta a `/unreachable`.
 
 ## 9. iPhone e iPad
 
-**Vale solo se la prova riesce** (pagina in `2026-12-27-offline-bozze/prova-iphone/`, pubblicata in `/wonderflix-prova/offline-iphone/`).
+**Prova riuscita il 2026-12-28** (pagina in `2026-12-27-offline-bozze/prova-iphone/`, pubblicata in `/wonderflix-prova/offline-iphone/`).
 
 - Safari non legge l'MKV. Il server lo rimpacchetta in HLS fMP4 **copiando il video**: stessa immagine, poca CPU. Si salvano i segmenti nello spazio privato del sito (OPFS), uno per file: la ripresa riparte dal segmento mancante.
 - Riproduzione con hls.js e un loader che legge dai file.
@@ -132,7 +132,11 @@ Limiti da dire nell'interfaccia:
 2. il download riprende dopo che il telefono è stato bloccato;
 3. il giorno dopo i file ci sono ancora (`files still here`).
 
-Se la prova fallisce si torna dall'utente con i risultati, prima di scrivere il piano di questa parte.
+**Risultato (iPhone dell'utente, Safari 27.3, dalla Home):** film di 169 minuti, HEVC 1080p con AC3, 1015 file, 3,82 GB a 30 Mbit/s. In modalità aereo, app chiusa e riaperta: `PASSED`, partenza in 0,3 s, salti in 1,2–1,5 s. Quota 41 GB, dati protetti. Funziona anche il player di Safari, con i segmenti dati dal service worker.
+- Cinque segmenti hanno dato 404 e sono arrivati al secondo tentativo: i tentativi servono anche con la rete buona. Il piano D ne cerca la causa.
+- Dopo i passaggi in background il download è ripartito da solo.
+- Da provare nel piano D: il film intero, non solo i salti, perché una ripresa del server può lasciare buchi tra i segmenti.
+- Manca il criterio 3 (il giorno dopo).
 
 ## 10. Interfaccia
 
@@ -150,7 +154,7 @@ La bozza HTML si fa prima del piano dell'interfaccia, come per le altre pagine. 
 | A | salvataggio, download su Android, Windows e Linux, riproduzione locale | scaricare un film e guardarlo |
 | B | avvio senza rete, progressi in coda, profili | modalità aereo dall'inizio alla fine |
 | C | interfaccia completa: stagioni, serie, pagina Scaricati, impostazioni | l'uso di tutti i giorni |
-| D | iPhone e iPad | solo se la prova del §9 riesce |
+| D | iPhone e iPad | un film scaricato dal sito, in modalità aereo |
 
 A, B e C escono insieme. D può uscire dopo senza bloccarli.
 
