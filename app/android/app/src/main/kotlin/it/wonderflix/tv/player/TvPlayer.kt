@@ -50,7 +50,13 @@ class TvPlayer(private val context: Context, private val id: Int, private val em
         .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
         .build()
     private val player = ExoPlayer.Builder(context.applicationContext)
-        .setRenderersFactory(AssRenderersFactory(assHandler, DefaultRenderersFactory(context.applicationContext)))
+        .setRenderersFactory(
+            AssRenderersFactory(
+                assHandler,
+                DefaultRenderersFactory(context.applicationContext)
+                    .setExtensionRendererMode(SoftwareAudio.RENDERER_MODE),
+            ),
+        )
         .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
         .setHandleAudioBecomingNoisy(true)
         .build()

@@ -412,6 +412,10 @@ dependencies {
     implementation("io.github.peerless2012:ass-kt:0.5.1")
 
     "mobileImplementation"("androidx.media3:media3-session:1.11.1")
+    // Dolby e DTS sui telefoni senza decoder (SoftwareAudio). È compilato per Media3 1.9.0 e va
+    // bene con la 1.11.1: aggiornando Media3 va riprovato un film AC3 sull'emulatore, che non ha
+    // decoder Dolby.
+    "mobileImplementation"("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     "mobileImplementation"(platform("com.google.firebase:firebase-bom:35.3.0"))
     "mobileImplementation"("com.google.firebase:firebase-messaging")
     // Già presente a runtime tramite firebase-messaging; dichiarato qui per GoogleApiAvailability.

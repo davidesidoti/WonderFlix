@@ -384,6 +384,20 @@ void main() {
     });
   });
 
+  test('finito senza rete: visto subito, senza punto di ripresa', () async {
+    goOffline();
+    final container = mount(args);
+    container.listen(userDataOverridesProvider, (_, _) {});
+    await pumpEventQueue();
+    final provider = playerControllerProvider(args);
+    final item = container.read(provider).item!;
+    engine.emitPosition(item.runtime! * 0.95);
+    await container.read(provider.notifier).close();
+    final data = container.read(userDataOverridesProvider)[item.id]!;
+    expect(data.played, isTrue);
+    expect(data.playbackPositionTicks, 0);
+  });
+
   test('dal disco: la posizione si salva ogni 10 secondi e alla chiusura', () {
     fakeAsync((async) {
       goOffline();

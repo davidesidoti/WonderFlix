@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:logging/logging.dart';
 
@@ -8,6 +9,7 @@ import '../../core/jellyfin/library_api.dart';
 import '../../core/jellyfin/playback_api.dart';
 import '../../core/jellyfin/playback_models.dart';
 import '../../core/offline/offline_models.dart';
+import '../../core/offline/offline_progress.dart';
 import '../../core/video/video_engine.dart';
 import '../library/library_providers.dart';
 import '../library/user_data.dart';
@@ -991,9 +993,22 @@ class PlayerController extends Notifier<PlayerViewState> {
   /// Stima locale dei dati utente, lasciando [item] a [position].
   void _applyEstimate(JellyfinItem item, Duration position,
       {required bool watched}) {
+    final current = _overrides.effective(item);
+    if (_view.plan?.isLocal ?? false) {
+      // Senza rete questa resta: con le regole del server un episodio finito è
+      // visto, e in "Continua a guardare" c'è il prossimo.
+      _overrides.apply(
+          item.id,
+          OfflineProgress.of(item.id,
+                  position: position,
+                  runtime: item.runtime,
+                  at: clock.now(),
+                  watched: watched)
+              .applyTo(current));
+      return;
+    }
     final ticks = durationToTicks(position);
     final runtime = item.runTimeTicks;
-    final current = _overrides.effective(item);
     _overrides.apply(
       item.id,
       watched

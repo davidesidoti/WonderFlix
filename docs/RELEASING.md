@@ -107,6 +107,7 @@ Prima di ogni release, su un utente di prova:
   - [ ] Scarica una stagione: "Solo i non visti" e "Tutti" con numero e peso giusti; gli episodi già scaricati non si contano.
   - [ ] Android: schermo spento per oltre 10 minuti (sopra e sotto Android 14); passaggio Wi-Fi → dati con "solo Wi-Fi" acceso; telefono riavviato a metà (riprende aprendo l'app); app tolta dai recenti.
   - [ ] PC: app chiusa a metà e riaperta: riprende da dove era.
+  - [ ] Android senza decoder Dolby (l'emulatore non ne ha): un film AC3 o EAC3 e uno DTS, in streaming e scaricati, si sentono senza conversione. Da rifare a ogni aggiornamento di Media3.
   - [ ] Modalità aereo e app riaperta: si apre su Scaricati. Un film con PGS e uno con ASS, tracce audio, anteprime della barra, salto dell'intro, episodio successivo.
   - [ ] Rete tornata durante un video: non si ferma; uscendo, "Di nuovo online" e la posizione arriva a jellyfin-web.
   - [ ] Episodio finito senza rete e poi visto a metà su un altro dispositivo: vale la visione più recente.

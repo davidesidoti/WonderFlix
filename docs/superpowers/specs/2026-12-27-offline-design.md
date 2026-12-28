@@ -64,7 +64,7 @@ Una cartella per utente e titolo, nella cartella dati privata dell'app: `offline
 ## 6. Scaricare
 
 1. **Permesso:** senza `EnableContentDownloading` il pulsante non c'è.
-2. **Si può leggere?** Si chiede `PlaybackInfo` con il profilo del dispositivo. Se il direct play non è possibile, il pulsante apre "Questo telefono non può riprodurre questo file" e non scarica. Sul PC mpv legge tutto.
+2. **Si può leggere?** Si chiede `PlaybackInfo` con il profilo del dispositivo. Se il direct play non è possibile, il pulsante apre "Questo telefono non può riprodurre questo file" e non scarica. Sul PC mpv legge tutto. Su telefoni e tablet AC3, EAC3 e DTS li legge l'app stessa (`SoftwareAudio.kt`, decoder FFmpeg di Jellyfin) se il telefono non sa farlo; sulla TV no.
 3. **Spazio:** servono la dimensione del titolo (o la somma, per stagioni e serie) più 1 GB di margine. Se non basta, il dialogo lo dice prima di iniziare.
 4. **File:** `GET /Items/{id}/Download` con ripresa (`Range`).
 5. **Coda:** un titolo alla volta, in ordine; gli episodi in ordine di stagione.

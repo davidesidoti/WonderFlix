@@ -115,6 +115,7 @@ class PlayerRegistry(private val activity: Activity, messenger: BinaryMessenger)
                 entry["tenBit"] = entry["tenBit"] as Boolean || tenBit
             }
         }
+        audio += SoftwareAudio.mimeTypes
         return mapOf("video" to video.values.toList(), "audio" to audio.toList(), "hdrTypes" to hdrTypes())
     }
 
