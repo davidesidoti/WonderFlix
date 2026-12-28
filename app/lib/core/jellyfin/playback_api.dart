@@ -33,22 +33,46 @@ class PlaybackApi {
     String? mediaSourceId,
     int? audioStreamIndex,
     int? subtitleStreamIndex,
-  }) async {
-    final data = await _http.post('/Items/$itemId/PlaybackInfo', body: {
-      'UserId': userId,
-      'StartTimeTicks': durationToTicks(start),
-      'MaxStreamingBitrate': maxBitrate,
-      'DeviceProfile': _profile(maxBitrate),
-      'EnableDirectPlay': allowDirect,
-      'EnableDirectStream': allowDirect,
-      'EnableTranscoding': true,
-      'AutoOpenLiveStream': true,
-      'MediaSourceId': ?mediaSourceId,
-      'AudioStreamIndex': ?audioStreamIndex,
-      'SubtitleStreamIndex': ?subtitleStreamIndex,
-    });
-    return parseJson(data, PlaybackInfoResult.fromJson);
-  }
+  }) async =>
+      parseJson(
+          await playbackInfoJson(
+            itemId,
+            userId: userId,
+            start: start,
+            maxBitrate: maxBitrate,
+            allowDirect: allowDirect,
+            mediaSourceId: mediaSourceId,
+            audioStreamIndex: audioStreamIndex,
+            subtitleStreamIndex: subtitleStreamIndex,
+          ),
+          PlaybackInfoResult.fromJson);
+
+  /// La risposta grezza di [playbackInfo], da salvare con un titolo
+  /// scaricato. Attenzione: `TranscodingUrl` e `DeliveryUrl` possono
+  /// contenere il token.
+  Future<Map<String, dynamic>> playbackInfoJson(
+    String itemId, {
+    required String userId,
+    required Duration start,
+    required int maxBitrate,
+    required bool allowDirect,
+    String? mediaSourceId,
+    int? audioStreamIndex,
+    int? subtitleStreamIndex,
+  }) async =>
+      asJsonMap(await _http.post('/Items/$itemId/PlaybackInfo', body: {
+        'UserId': userId,
+        'StartTimeTicks': durationToTicks(start),
+        'MaxStreamingBitrate': maxBitrate,
+        'DeviceProfile': _profile(maxBitrate),
+        'EnableDirectPlay': allowDirect,
+        'EnableDirectStream': allowDirect,
+        'EnableTranscoding': true,
+        'AutoOpenLiveStream': true,
+        'MediaSourceId': ?mediaSourceId,
+        'AudioStreamIndex': ?audioStreamIndex,
+        'SubtitleStreamIndex': ?subtitleStreamIndex,
+      }));
 
   Future<void> reportStart(PlaybackReport report) async {
     await _http.post('/Sessions/Playing', body: report.toJson());

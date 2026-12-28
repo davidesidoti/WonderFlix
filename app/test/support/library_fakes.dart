@@ -261,6 +261,13 @@ class FakeLibraryApi implements LibraryApi {
   Future<JellyfinItem> item(String userId, String itemId) =>
       _answer(() => itemsById[itemId] ?? (throw const NotFoundException()));
 
+  /// Risposte grezze di [itemJson] per id; un titolo assente è 404.
+  final Map<String, Map<String, dynamic>> itemJsonById = {};
+
+  @override
+  Future<Map<String, dynamic>> itemJson(String userId, String itemId) =>
+      _answer(() => itemJsonById[itemId] ?? (throw const NotFoundException()));
+
   /// Info tecniche per id; un titolo assente è 404.
   final Map<String, ItemMediaInfo> mediaInfoById = {};
 

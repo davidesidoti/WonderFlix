@@ -192,6 +192,22 @@ class FakePlaybackApi implements PlaybackApi {
     return _answer(() => onPlaybackInfo(call));
   }
 
+  /// Risposta grezza di [playbackInfoJson].
+  Map<String, dynamic> playbackInfoRaw = const {'MediaSources': <Object>[]};
+
+  @override
+  Future<Map<String, dynamic>> playbackInfoJson(
+    String itemId, {
+    required String userId,
+    required Duration start,
+    required int maxBitrate,
+    required bool allowDirect,
+    String? mediaSourceId,
+    int? audioStreamIndex,
+    int? subtitleStreamIndex,
+  }) =>
+      _answer(() => playbackInfoRaw);
+
   @override
   Future<void> reportStart(PlaybackReport report) {
     started.add(report);

@@ -91,9 +91,13 @@ class LibraryApi {
         'nextUpDateCutoff': ?dateCutoff?.toUtc().toIso8601String(),
       }));
 
-  Future<JellyfinItem> item(String userId, String itemId) async => parseJson(
-      await _http.get('/Items/$itemId', query: {'userId': userId}),
-      JellyfinItem.fromJson);
+  Future<JellyfinItem> item(String userId, String itemId) async =>
+      parseJson(await itemJson(userId, itemId), JellyfinItem.fromJson);
+
+  /// La risposta grezza di [item], da salvare con un titolo scaricato.
+  Future<Map<String, dynamic>> itemJson(String userId, String itemId) async =>
+      asJsonMap(
+          await _http.get('/Items/$itemId', query: {'userId': userId}));
 
   /// Le versioni del file e le loro tracce (spec R §7.4): `JellyfinItem` non
   /// ha `MediaSources`.

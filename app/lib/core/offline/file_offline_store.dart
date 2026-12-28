@@ -1,0 +1,163 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:logging/logging.dart';
+
+import '../jellyfin/json_fields.dart';
+import 'offline_models.dart';
+import 'offline_store.dart';
+
+final _log = Logger('offline');
+
+/// [OfflineStore] su cartelle vere (Android, Windows, Linux).
+class FileOfflineStore implements OfflineStore {
+  FileOfflineStore(this.root, {Future<int?> Function(String path)? freeSpace})
+      : _freeSpace = freeSpace;
+
+  final Directory root;
+  final Future<int?> Function(String path)? _freeSpace;
+
+  static const _entryName = 'entry.json';
+
+  /// Scritture della stessa voce in fila: due insieme userebbero lo stesso
+  /// file temporaneo.
+  final _writes = <String, Future<void>>{};
+
+  /// Gli id arrivano dal server: nel percorso solo lettere e cifre.
+  static String _segment(String id) {
+    final key = jellyfinIdKey(id);
+    if (!RegExp(r'^[A-Za-z0-9_]+$').hasMatch(key)) {
+      throw ArgumentError.value(id, 'id', 'non valido per un percorso');
+    }
+    return key;
+  }
+
+  Directory _userDirectory(String userId) =>
+      Directory('${root.path}${Platform.pathSeparator}${_segment(userId)}');
+
+  Directory _directory(OfflineEntry entry) => Directory(
+      '${_userDirectory(entry.userId).path}${Platform.pathSeparator}'
+      '${_segment(entry.itemId)}');
+
+  @override
+  Future<List<OfflineEntry>> load() async {
+    final entries = <OfflineEntry>[];
+    if (!await root.exists()) return entries;
+    await for (final user in root.list(followLinks: false)) {
+      if (user is! Directory) continue;
+      await for (final title in user.list(followLinks: false)) {
+        if (title is! Directory) continue;
+        final entry = await _read(title);
+        if (entry != null) entries.add(entry);
+      }
+    }
+    entries.sort((a, b) => a.addedAt.compareTo(b.addedAt));
+    return entries;
+  }
+
+  Future<OfflineEntry?> _read(Directory directory) async {
+    final file =
+        File('${directory.path}${Platform.pathSeparator}$_entryName');
+    try {
+      if (!await file.exists()) return null;
+      final entry = OfflineEntry.fromJson(
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>);
+      // Una cartella spostata a mano non deve far leggere (o cancellare)
+      // quella di un altro titolo.
+      if (_directory(entry).path != directory.path) return null;
+      return entry;
+    } on Object catch (error) {
+      _log.warning('voce non leggibile: ${error.runtimeType}');
+      return null;
+    }
+  }
+
+  @override
+  Future<void> save(OfflineEntry entry) {
+    final previous = _writes[entry.id] ?? Future<void>.value();
+    final write = previous.then((_) => _write(entry));
+    // La coda va avanti anche dopo un errore, che resta di chi ha scritto.
+    final settled = write.then<void>((_) {}, onError: (Object _) {});
+    _writes[entry.id] = settled;
+    settled.whenComplete(() {
+      if (identical(_writes[entry.id], settled)) _writes.remove(entry.id);
+    });
+    return write;
+  }
+
+  Future<void> _write(OfflineEntry entry) async {
+    final directory = await _directory(entry).create(recursive: true);
+    final path = '${directory.path}${Platform.pathSeparator}$_entryName';
+    final temporary = File('$path.tmp');
+    await temporary.writeAsString(jsonEncode(entry.toJson()), flush: true);
+    await temporary.rename(path);
+  }
+
+  @override
+  String pathOf(OfflineEntry entry, String name) {
+    if (!RegExp(r'^[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)*$').hasMatch(name)) {
+      throw ArgumentError.value(name, 'name', 'non è un nome semplice');
+    }
+    return '${_directory(entry).path}${Platform.pathSeparator}$name';
+  }
+
+  @override
+  Future<void> writeAsset(
+      OfflineEntry entry, String name, List<int> bytes) async {
+    final path = pathOf(entry, name);
+    await _directory(entry).create(recursive: true);
+    final temporary = File('$path.tmp');
+    await temporary.writeAsBytes(bytes, flush: true);
+    await temporary.rename(path);
+  }
+
+  @override
+  Future<bool> videoIntact(OfflineEntry entry) async {
+    final name = entry.videoFile;
+    if (name == null) return false;
+    final stat = await FileStat.stat(pathOf(entry, name));
+    return stat.type == FileSystemEntityType.file &&
+        stat.size == entry.totalBytes;
+  }
+
+  @override
+  Future<void> delete(OfflineEntry entry) async {
+    await _writes[entry.id];
+    await _remove(_directory(entry));
+  }
+
+  @override
+  Future<void> deleteUser(String userId) async {
+    await Future.wait(_writes.values.toList());
+    await _remove(_userDirectory(userId));
+  }
+
+  Future<void> _remove(Directory directory) async {
+    if (await directory.exists()) await directory.delete(recursive: true);
+  }
+
+  @override
+  Future<int> usedBytes(OfflineEntry entry) async {
+    final directory = _directory(entry);
+    if (!await directory.exists()) return 0;
+    var total = 0;
+    await for (final file
+        in directory.list(recursive: true, followLinks: false)) {
+      if (file is File) total += (await file.stat()).size;
+    }
+    return total;
+  }
+
+  @override
+  Future<int?> freeBytes() async {
+    final freeSpace = _freeSpace;
+    if (freeSpace == null) return null;
+    try {
+      await root.create(recursive: true);
+      return await freeSpace(root.path);
+    } on Object catch (error) {
+      _log.warning('spazio libero non letto: ${error.runtimeType}');
+      return null;
+    }
+  }
+}
