@@ -86,7 +86,7 @@ void main() {
   });
 
   test('attivi: senza quelli in pausa', () async {
-    expect(await downloads.activeIds(), {'active'});
+    expect((await downloads.active()).keys, ['active']);
   });
 
   test('i byte di un download fermo', () async {
@@ -110,6 +110,12 @@ void main() {
       null,
       ['active'],
     ]);
+  });
+
+  test('hold ferma la coda, senza spegnerla', () async {
+    calls.clear();
+    await downloads.hold(true);
+    expect((argumentsOf('configHoldingQueue')! as List).first, 0);
   });
 
   test('stop: gli eventi non arrivano più', () async {

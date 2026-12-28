@@ -30,7 +30,7 @@ class _FakeDownloads implements BackgroundDownloads {
   _FakeDownloads(this.temp);
 
   final Directory temp;
-  final active = <String, DownloadTask>{};
+  final running = <String, DownloadTask>{};
   final paused = <String>{};
   final partials = <String, ResumeData>{};
   final saved = <String, TaskRecord>{};
@@ -41,15 +41,18 @@ class _FakeDownloads implements BackgroundDownloads {
   var pauseMode = _PauseMode.now;
   var accepts = true;
   var stopped = false;
+
+  /// Le chiamate a `hold`, con chi era attivo.
+  final holds = <(bool, Set<String>)>[];
   void Function(TaskStatusUpdate)? _onStatus;
   void Function(TaskProgressUpdate)? _onProgress;
 
   void emit(Task task, TaskStatus status, [TaskException? exception]) {
     saved[task.taskId] =
         TaskRecord(task as DownloadTask, status, 0, _total, exception);
-    if (status.isFinalState) active.remove(task.taskId);
+    if (status.isFinalState) running.remove(task.taskId);
     if (status == TaskStatus.paused) {
-      active.remove(task.taskId);
+      running.remove(task.taskId);
       paused.add(task.taskId);
     }
     _onStatus?.call(TaskStatusUpdate(task, status, exception));
@@ -58,10 +61,14 @@ class _FakeDownloads implements BackgroundDownloads {
   void progress(Task task, double value) =>
       _onProgress!(TaskProgressUpdate(task, value, _total));
 
-  /// Crea un file parziale di [bytes] byte.
+  /// Il file che il sistema sta scrivendo, di cui non ha ancora detto nulla.
+  File writeTemp(DownloadTask task, int bytes) =>
+      File('${temp.path}/${task.taskId}')
+        ..writeAsBytesSync(List.filled(bytes, 1));
+
+  /// Un file parziale di [bytes] byte, noto al sistema.
   File addPartial(DownloadTask task, int bytes) {
-    final file = File('${temp.path}/bgd_${task.taskId.hashCode}')
-      ..writeAsBytesSync(List.filled(bytes, 1));
+    final file = writeTemp(task, bytes);
     partials[task.taskId] = ResumeData(task, file.path, bytes);
     return file;
   }
@@ -86,7 +93,11 @@ class _FakeDownloads implements BackgroundDownloads {
   }
 
   @override
-  Future<Set<String>> activeIds() async => active.keys.toSet();
+  Future<Map<String, DownloadTask>> active() async => {...running};
+
+  @override
+  Future<void> hold(bool held) async =>
+      holds.add((held, running.keys.toSet()));
 
   @override
   Future<List<TaskRecord>> records() async => saved.values.toList();
@@ -102,7 +113,7 @@ class _FakeDownloads implements BackgroundDownloads {
   Future<bool> enqueue(DownloadTask task) async {
     if (!accepts) return false;
     enqueued.add(task);
-    active[task.taskId] = task;
+    running[task.taskId] = task;
     emit(task, TaskStatus.enqueued);
     return true;
   }
@@ -110,12 +121,12 @@ class _FakeDownloads implements BackgroundDownloads {
   @override
   Future<bool> resume(DownloadTask task) async {
     if (!partials.containsKey(task.taskId) ||
-        active.containsKey(task.taskId)) {
+        running.containsKey(task.taskId)) {
       return false;
     }
     resumed.add(task);
     paused.remove(task.taskId);
-    active[task.taskId] = task;
+    running[task.taskId] = task;
     emit(task, TaskStatus.enqueued);
     return true;
   }
@@ -124,7 +135,7 @@ class _FakeDownloads implements BackgroundDownloads {
   Future<bool> pause(String taskId) async {
     switch (pauseMode) {
       case _PauseMode.now:
-        emit(active[taskId]!, TaskStatus.paused);
+        emit(running[taskId]!, TaskStatus.paused);
         return true;
       case _PauseMode.silent:
         return true;
@@ -136,7 +147,7 @@ class _FakeDownloads implements BackgroundDownloads {
   @override
   Future<bool> cancel(String taskId) async {
     cancelled.add(taskId);
-    final task = active.remove(taskId) ??
+    final task = running.remove(taskId) ??
         (paused.remove(taskId) ? partials[taskId]?.task : null);
     if (task == null) return false;
     final partial = partials.remove(taskId);
@@ -202,6 +213,7 @@ void main() {
           cancel: Duration(milliseconds: 200),
           lateCheck: Duration(milliseconds: 80),
         ),
+        unsureBytes: 100,
       );
 
   /// Lascia finire eventi e file.
@@ -211,6 +223,7 @@ void main() {
   List<String> seen() => [
         for (final event in events)
           switch (event) {
+            OfflineTransferQueued() => 'queued',
             OfflineTransferStarted() => 'started',
             OfflineTransferProgress(:final receivedBytes) =>
               'progress $receivedBytes',
@@ -277,9 +290,11 @@ void main() {
 
     test('già in coda: non fa nulla', () async {
       await transfer.enqueue(request());
-      await transfer.enqueue(request(token: 'token-2'));
+      await transfer.enqueue(request());
+      await settle();
       expect(downloads.enqueued, hasLength(1));
       expect(probes, hasLength(1));
+      expect(seen(), ['queued']);
     });
 
     test('due insieme per lo stesso titolo ne avviano uno', () async {
@@ -295,13 +310,14 @@ void main() {
     });
 
     test('rifiutato dal server: errore subito, niente in coda', () async {
-      for (final (status, failure) in [
-        (401, 'unauthorized'),
-        (403, 'forbidden'),
-        (404, 'notFound'),
+      for (final (result, failure) in const [
+        (OfflineProbeResult(401), 'unauthorized'),
+        (OfflineProbeResult(403), 'forbidden'),
+        (OfflineProbeResult(404), 'notFound'),
+        (OfflineProbeResult(200, totalBytes: 321), 'network'),
       ]) {
         events.clear();
-        probeResult = OfflineProbeResult(status);
+        probeResult = result;
         await transfer.enqueue(request());
         await settle();
         expect(seen(), ['failed $failure']);
@@ -313,7 +329,7 @@ void main() {
       downloads.accepts = false;
       await transfer.enqueue(request());
       await settle();
-      expect(seen(), ['failed unknown']);
+      expect(seen(), ['queued', 'failed unknown']);
     });
 
     test('il file c\'è già tutto: completo senza rete', () async {
@@ -377,6 +393,36 @@ void main() {
       expect(downloads.partials, contains(_taskId));
     });
 
+    test('la pagina di una rete da sbloccare: i byte restano', () async {
+      for (final page in const [
+        OfflineProbeResult(200,
+            totalBytes: 321,
+            lastModified: 'Tue, 02 Jan 2024 00:00:00 GMT',
+            contentType: 'text/html; charset=utf-8'),
+        OfflineProbeResult(200, totalBytes: 321),
+        OfflineProbeResult(200),
+      ]) {
+        events.clear();
+        probeResult = page;
+        await transfer.enqueue(request());
+        await settle();
+        expect(seen(), ['failed network']);
+        expect(partial.lengthSync(), 400);
+        expect(downloads.partials, contains(_taskId));
+      }
+    });
+
+    test('un server senza Range, con un file diverso: cambiato', () async {
+      probeResult = const OfflineProbeResult(200,
+          totalBytes: 2000,
+          lastModified: 'Tue, 02 Jan 2024 00:00:00 GMT',
+          contentType: 'video/x-matroska');
+      await transfer.enqueue(request());
+      await settle();
+      expect(seen(), ['failed changed']);
+      expect(partial.existsSync(), isFalse);
+    });
+
     test('il server dichiara un\'altra dimensione: i byte si tolgono',
         () async {
       probeResult = const OfflineProbeResult(206, totalBytes: _total + 1);
@@ -408,12 +454,180 @@ void main() {
     });
   });
 
+  group('nuovo accesso', () {
+    late DownloadTask first;
+
+    setUp(() async {
+      await transfer.enqueue(request());
+      first = downloads.enqueued.single;
+      await settle();
+      events.clear();
+      probes.clear();
+    });
+
+    void expectSwapped(DownloadTask task) {
+      expect(task.headers, {
+        'Authorization': 'token-2',
+        'If-Range': 'Mon, 01 Jan 2024 00:00:00 GMT',
+      });
+      expect(task.creationTime, first.creationTime, reason: 'stesso posto');
+      expect(downloads.running[_taskId], same(task));
+      // La coda è rimasta ferma finché non è tornato al suo posto.
+      expect(downloads.holds.first.$1, isTrue);
+      expect(downloads.holds.last.$1, isFalse);
+      expect(downloads.holds.last.$2, contains(_taskId));
+      expect(probes, isEmpty);
+    }
+
+    test('in attesa: header nuovi, stesso posto, nessun evento', () async {
+      await transfer.enqueue(request(token: 'token-2'));
+      await settle();
+      expectSwapped(downloads.enqueued.last);
+      expect(seen(), isEmpty);
+    });
+
+    test('in attesa con dei byte: restano', () async {
+      final partial = downloads.addPartial(first, 400);
+      await transfer.enqueue(request(token: 'token-2'));
+      await settle();
+      expectSwapped(downloads.resumed.single);
+      expect(downloads.partials[_taskId]!.requiredStartByte, 400);
+      expect(partial.lengthSync(), 400);
+      expect(seen(), isEmpty);
+    });
+
+    test('in corso: si ferma e riparte dai suoi byte', () async {
+      downloads.emit(first, TaskStatus.running);
+      final partial = downloads.addPartial(first, 400);
+      await settle();
+      await transfer.enqueue(request(token: 'token-2'));
+      await settle();
+      expectSwapped(downloads.resumed.single);
+      expect(partial.lengthSync(), 400);
+      expect(seen(), ['started']);
+    });
+
+    test('tra un tentativo e l\'altro, anche se intanto dà 401', () async {
+      downloads
+        ..addPartial(first, 400)
+        ..emit(first, TaskStatus.waitingToRetry);
+      await transfer.enqueue(request(token: 'token-2'));
+      await settle();
+      expectSwapped(downloads.resumed.single);
+      expect(seen(), isEmpty);
+    });
+
+    test('una pausa intanto vince', () async {
+      downloads
+        ..pauseMode = _PauseMode.silent
+        ..emit(first, TaskStatus.running)
+        ..addPartial(first, 400);
+      await settle();
+      unawaited(transfer.enqueue(request(token: 'token-2')));
+      await settle();
+      unawaited(transfer.pause(_id));
+      await settle();
+      downloads.emit(first, TaskStatus.paused);
+      await settle();
+      expect(seen(), ['started', 'paused 400']);
+      expect(downloads.running, isEmpty);
+      expect(downloads.holds.last.$1, isFalse);
+    });
+
+    test('finito proprio allora: completo', () async {
+      downloads
+        ..pauseMode = _PauseMode.silent
+        ..emit(first, TaskStatus.running);
+      await settle();
+      unawaited(transfer.enqueue(request(token: 'token-2')));
+      await settle();
+      writePart(_total);
+      downloads.emit(first, TaskStatus.complete);
+      await settle();
+      expect(seen(), ['started', 'completed']);
+      expect(downloads.holds.last.$1, isFalse);
+    });
+  });
+
+  group('vale l\'ultima richiesta', () {
+    late DownloadTask task;
+
+    setUp(() async {
+      await transfer.enqueue(request());
+      task = downloads.enqueued.single;
+      downloads
+        ..pauseMode = _PauseMode.silent
+        ..emit(task, TaskStatus.running)
+        ..addPartial(task, 400);
+      await settle();
+      events.clear();
+    });
+
+    test('pausa e ripresa: in coda, dopo l\'evento della pausa', () async {
+      await transfer.pause(_id);
+      unawaited(transfer.enqueue(request()));
+      await settle();
+      expect(seen(), isEmpty);
+      downloads.emit(task, TaskStatus.paused);
+      await settle();
+      expect(seen(), ['paused 400', 'queued']);
+      expect(downloads.running, contains(_taskId));
+    });
+
+    test('pausa, ripresa, pausa: resta fermo', () async {
+      await transfer.pause(_id);
+      unawaited(transfer.enqueue(request()));
+      await settle();
+      unawaited(transfer.pause(_id));
+      await settle();
+      downloads.emit(task, TaskStatus.paused);
+      await settle(200);
+      expect(seen().toSet(), {'paused 400'});
+      expect(downloads.resumed, isEmpty);
+      expect(downloads.running, isEmpty);
+    });
+
+    test('annullato durante il controllo del server: non parte', () async {
+      final gate = Completer<void>();
+      final second = BackgroundOfflineTransfer(
+        tempDirectory: temp.path,
+        texts: transfer.texts,
+        downloads: downloads,
+        probe: (_, _) async {
+          await gate.future;
+          return probeResult;
+        },
+      );
+      addTearDown(second.dispose);
+      second.events.listen(events.add);
+      unawaited(second.enqueue(request(name: 'm2')));
+      await settle();
+      final cancelled = second.cancel('u1/m2', targetPath: target('m2'));
+      gate.complete();
+      await cancelled;
+      await settle();
+      expect(downloads.enqueued, hasLength(1));
+      expect(seen(), isEmpty);
+    });
+
+    test('annullato e riaggiunto: riparte da zero', () async {
+      unawaited(transfer.cancel(_id, targetPath: target()));
+      await transfer.enqueue(request());
+      await settle();
+      expect(seen(), ['queued']);
+      expect(downloads.enqueued, hasLength(2));
+      expect(downloads.resumed, isEmpty);
+    });
+  });
+
   group('eventi', () {
     late DownloadTask task;
 
     setUp(() async {
       await transfer.enqueue(request());
       task = downloads.enqueued.single;
+      await settle();
+      events.clear();
       downloads.emit(task, TaskStatus.running);
       await settle();
     });
@@ -537,6 +751,8 @@ void main() {
       await transfer.enqueue(request());
       task = downloads.enqueued.single;
       await settle();
+      events.clear();
+      downloads.cancelled.clear();
     });
 
     test('in attesa del suo turno', () async {
@@ -571,7 +787,7 @@ void main() {
       await transfer.pause(_id);
       await settle(150);
       expect(seen(), ['paused 400']);
-      expect(downloads.active, isEmpty);
+      expect(downloads.running, isEmpty);
       expect(partial.lengthSync(), 400);
       expect(downloads.saved[_taskId]!.status, TaskStatus.paused);
 
@@ -585,7 +801,7 @@ void main() {
       await transfer.pause(_id);
       await settle();
       expect(seen(), ['paused 400']);
-      expect(downloads.active, isEmpty);
+      expect(downloads.running, isEmpty);
       expect(partial.lengthSync(), 400);
     });
 
@@ -598,7 +814,7 @@ void main() {
       downloads.emit(task, TaskStatus.waitingToRetry);
       await settle();
       expect(seen(), ['started', 'paused 0']);
-      expect(downloads.active, isEmpty);
+      expect(downloads.running, isEmpty);
       expect(downloads.saved, isEmpty);
     });
 
@@ -639,10 +855,11 @@ void main() {
       await transfer.enqueue(request());
       final partial = downloads.addPartial(downloads.enqueued.single, 400);
       await settle();
+      events.clear();
       await transfer.cancel(_id, targetPath: target());
       await settle();
       expect(seen(), isEmpty);
-      expect(downloads.active, isEmpty);
+      expect(downloads.running, isEmpty);
       expect(downloads.saved, isEmpty);
       expect(partial.existsSync(), isFalse);
     });
@@ -675,13 +892,14 @@ void main() {
       await transfer.cancel(_id, targetPath: target());
       await settle();
       expect(seen(), isEmpty);
-      expect(downloads.active, isEmpty);
+      expect(downloads.running, isEmpty);
     });
 
     test('finito proprio mentre lo si annulla: nessun evento', () async {
       await transfer.enqueue(request());
       final task = downloads.enqueued.single;
       await settle();
+      events.clear();
       final part = writePart(_total);
       downloads.emit(task, TaskStatus.complete);
       await transfer.cancel(_id, targetPath: target());
@@ -690,6 +908,15 @@ void main() {
       expect(seen(), anyOf(isEmpty, ['completed']));
       expect(part.existsSync(), isFalse);
       expect(downloads.saved, isEmpty);
+    });
+
+    test('senza sapere dov\'era', () async {
+      await transfer.enqueue(request());
+      final part = writePart(10);
+      await transfer.cancel(_id, targetPath: null);
+      expect(part.existsSync(), isFalse);
+      expect(downloads.saved, isEmpty);
+      await transfer.cancel('u1/altro', targetPath: null);
     });
 
     test('un file fuori dalla cartella dei parziali non si tocca', () async {
@@ -732,7 +959,7 @@ void main() {
     test('finito ad app chiusa', () async {
       writePart(_total);
       downloads
-        ..active.clear()
+        ..running.clear()
         ..missed.add(TaskStatusUpdate(task, TaskStatus.complete));
       expect(await restart(), isEmpty);
       await settle();
@@ -744,7 +971,7 @@ void main() {
     test('finito, ma l\'app si è fermata prima di rinominarlo', () async {
       writePart(_total);
       downloads
-        ..active.clear()
+        ..running.clear()
         ..saved[_taskId] = TaskRecord(task, TaskStatus.complete, 1, _total);
       expect(await restart(), isEmpty);
       await settle();
@@ -754,13 +981,13 @@ void main() {
     test('fermato dal sistema: riparte dai byte che ci sono', () async {
       downloads
         ..addPartial(task, 400)
-        ..active.clear();
+        ..running.clear();
       expect(await restart(), {_id});
       expect(downloads.resumed.single.creationTime, task.creationTime);
     });
 
     test('fermato dal sistema prima dei primi byte: riparte', () async {
-      downloads.active.clear();
+      downloads.running.clear();
       expect(await restart(), {_id});
       expect(downloads.enqueued, hasLength(2));
     });
@@ -768,7 +995,7 @@ void main() {
     test('il sistema lo toglie poco dopo l\'avvio: riparte lo stesso',
         () async {
       expect(await restart(), {_id});
-      downloads.active.clear();
+      downloads.running.clear();
       await settle(150);
       expect(downloads.enqueued, hasLength(2));
     });
@@ -783,18 +1010,98 @@ void main() {
       expect(downloads.saved, contains(_taskId));
     });
 
-    test('toglie i parziali di nessuno, ma non quelli in uso o recenti',
+    test('pausa dalla notifica ad app chiusa: arriva prima della fine',
         () async {
-      final used = downloads.addPartial(task, 400);
-      final old = File('${temp.path}/old')..writeAsStringSync('x');
-      final recent = File('${temp.path}/recent')..writeAsStringSync('x');
-      final yesterday = DateTime.now().subtract(const Duration(days: 1));
-      used.setLastModifiedSync(yesterday);
-      old.setLastModifiedSync(yesterday);
+      downloads
+        ..addPartial(task, 400)
+        ..running.clear()
+        ..missed.add(TaskStatusUpdate(task, TaskStatus.paused));
+      expect(await restart(), isEmpty);
+      await settle(0);
+      expect(seen(), ['paused 400']);
+      await settle(200);
+      expect(seen(), ['paused 400']);
+      expect(downloads.resumed, isEmpty);
+    });
+
+    test('il pacchetto spezzava un download: non è una pausa', () async {
+      downloads
+        ..addPartial(task, 400)
+        ..missed.add(TaskStatusUpdate(task, TaskStatus.paused));
+      final restored = restart();
+      await settle(20);
+      // Dopo un secondo lo rimette in coda.
+      downloads.running[_taskId] = task;
+      downloads.emit(task, TaskStatus.enqueued);
+      expect(await restored, {_id});
+      expect(seen(), isEmpty);
+    });
+
+    test('app chiusa di colpo: riprende poco prima della fine del file',
+        () async {
+      downloads.emit(task, TaskStatus.running);
+      final file = downloads.writeTemp(task, 400);
+      downloads.running.clear();
+      expect(await restart(), {_id});
+      final resumed = downloads.resumed.single;
+      expect(resumed.headers['If-Range'], 'Mon, 01 Jan 2024 00:00:00 GMT');
+      expect(resumed.creationTime, task.creationTime);
+      expect(downloads.partials[_taskId]!.requiredStartByte, 300);
+      expect(downloads.partials[_taskId]!.tempFilepath, file.path);
+      expect(file.lengthSync(), 300);
+    });
+
+    test('app chiusa di colpo dopo una ripresa: conta il file, non la pausa',
+        () async {
+      downloads.addPartial(task, 150);
+      downloads.writeTemp(task, 900);
+      downloads.running.clear();
+      await restart();
+      expect(downloads.partials[_taskId]!.requiredStartByte, 800);
+    });
+
+    test('dopo la chiusura, una pausa prima che riparta tiene i byte',
+        () async {
+      final file = downloads.writeTemp(task, 400);
+      await restart();
+      downloads.pauseMode = _PauseMode.silent;
+      await transfer.pause(_id);
+      await settle(150);
+      expect(seen(), ['paused 300']);
+      expect(file.lengthSync(), 300);
+      expect(downloads.partials[_taskId]!.requiredStartByte, 300);
+    });
+
+    test('la pausa chiesta prima della chiusura vale ancora', () async {
+      downloads
+        ..pauseMode = _PauseMode.silent
+        ..emit(task, TaskStatus.running);
+      await settle();
+      await transfer.pause(_id);
+      downloads.pauseMode = _PauseMode.now;
+      await restart();
+      await settle();
+      expect(downloads.running, isEmpty);
+      expect(seen(), ['paused 0']);
+    });
+
+    test('byte di cui non si sa la versione: si cancellano', () async {
+      final orphan = File('${temp.path}/u1%2Fm2')
+        ..writeAsBytesSync(List.filled(500, 1));
+      await transfer.enqueue(request(name: 'm2'));
+      expect(orphan.existsSync(), isFalse);
+      expect(downloads.resumed, isEmpty);
+    });
+
+    test('i file di nessun download si tolgono subito', () async {
+      final used = downloads.writeTemp(task, 400);
+      final orphan = File('${temp.path}/u1%2Fm9')..writeAsStringSync('x');
+      final random = File('${temp.path}/com.bbflight.background_downloader12')
+        ..writeAsStringSync('x');
       await restart();
       expect(used.existsSync(), isTrue);
-      expect(old.existsSync(), isFalse);
-      expect(recent.existsSync(), isTrue);
+      expect(orphan.existsSync(), isFalse);
+      expect(random.existsSync(), isFalse);
     });
   });
 
@@ -802,8 +1109,7 @@ void main() {
     await transfer.enqueue(request());
     await transfer.dispose();
     expect(downloads.stopped, isTrue);
-    expect(downloads.active, contains(_taskId));
-    expect(downloads.cancelled, isEmpty);
+    expect(downloads.running, contains(_taskId));
   });
 
   test('gli errori del pacchetto', () {
@@ -830,6 +1136,13 @@ void main() {
     expect(offlineFailureFrom(TaskException('Task was stopped by the system')),
         OfflineFailure.network);
     expect(offlineFailureFrom(null), OfflineFailure.unknown);
+    // Quelli di DownloadGuard.kt.
+    expect(disk('java.io.IOException: wonderflix: changed'),
+        OfflineFailure.changed);
+    expect(disk('java.io.IOException: wonderflix: notFound'),
+        OfflineFailure.notFound);
+    expect(disk('java.io.IOException: wonderflix: network'),
+        OfflineFailure.network);
   });
 
   group('probeOfflineFile', () {

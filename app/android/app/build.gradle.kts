@@ -193,22 +193,69 @@ abstract class FlutterTextEditorFix : AsmClassVisitorFactory<InstrumentationPara
     }
 }
 
-// background_downloader 9.8.1: se una ripresa si ferma prima che il server abbia risposto (server
-// spento, tempo scaduto, 401, 503) il pacchetto cancella il file parziale, perché conta i byte
-// solo dopo la risposta: dopo un riavvio del server un film quasi finito ricomincerebbe da capo.
-// Qui, prima di quel conto, si rimettono i byte già verificati, da cui la ripresa voleva partire.
-// Serve solo al mobile: la TV non scarica. Se un nome cambia la build si ferma: allora guardare se
-// DownloadTaskRunner.prepResumeAfterFailure è stato corretto, e in quel caso togliere tutto.
-abstract class BackgroundResumeFix : AsmClassVisitorFactory<InstrumentationParameters.None> {
+// Correzioni a background_downloader 9.8.1, che altrimenti perde i byte già scaricati o ignora la
+// coda. Solo nel mobile: la TV non scarica. In DownloadTaskRunner, insieme a DownloadGuard.kt:
+// - il file parziale ha un nome fisso, e dopo una chiusura improvvisa (riavvio, crash,
+//   aggiornamento) si riprende da lì: il pacchetto segna i byte solo quando si ferma da sé;
+// - la risposta si controlla prima di usarla: la pagina di una rete da sbloccare sostituirebbe i
+//   byte; 401, 403 e 404 non si riprovano;
+// - se una ripresa si ferma prima che il server abbia risposto (spento, tempo scaduto, 503) il
+//   pacchetto cancella il file, perché conta i byte solo dopo la risposta: si rimettono prima.
+// In TaskCoordinator: "Riprendi" nella notifica passa dalla coda, un download alla volta.
+// Se un nome cambia la build si ferma: allora rivedere ogni punto con la versione nuova.
+abstract class BackgroundDownloadFix : AsmClassVisitorFactory<InstrumentationParameters.None> {
     override fun isInstrumentable(classData: ClassData): Boolean =
-        classData.className == "com.bbflight.background_downloader.DownloadTaskRunner"
+        classData.className == "com.bbflight.background_downloader.DownloadTaskRunner" ||
+            classData.className == "com.bbflight.background_downloader.TaskCoordinator"
 
     override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor {
-        val runner = "com/bbflight/background_downloader/DownloadTaskRunner"
-        val target = "prepResumeAfterFailure"
-        val added = "wonderflixKeepPartialBytes"
-        return object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
-            private val missing = mutableSetOf(target, "requiredStartByte:J", "serverAcceptsRanges:Z")
+        val pkg = "com/bbflight/background_downloader"
+        val continuation = "Lkotlin/coroutines/Continuation;)Ljava/lang/Object;"
+        return if (classContext.currentClassData.className.endsWith("TaskCoordinator")) {
+            coordinator(
+                nextClassVisitor,
+                "submit(Landroid/content/Context;L$pkg/Task;Ljava/lang/String;L$pkg/ResumeData;ZZZZZJL$pkg/BDPlugin;" +
+                    continuation,
+            )
+        } else {
+            runner(nextClassVisitor, "$pkg/DownloadTaskRunner", continuation)
+        }
+    }
+
+    private fun coordinator(next: ClassVisitor, submit: String) = object : ClassVisitor(Opcodes.ASM9, next) {
+        private var found = false
+
+        override fun visitMethod(
+            access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?,
+        ): MethodVisitor? {
+            val method = super.visitMethod(access, name, descriptor, signature, exceptions)
+            if (name + descriptor != submit) return method
+            found = true
+            return object : MethodVisitor(Opcodes.ASM9, method) {
+                override fun visitCode() {
+                    super.visitCode()
+                    // bypassHoldingQueue = false
+                    visitInsn(Opcodes.ICONST_0)
+                    visitVarInsn(Opcodes.ISTORE, 6)
+                }
+            }
+        }
+
+        override fun visitEnd() {
+            check(found) { "background_downloader: submit è cambiato, rivedi BackgroundDownloadFix in build.gradle.kts" }
+            super.visitEnd()
+        }
+    }
+
+    private fun runner(next: ClassVisitor, runner: String, continuation: String) =
+        object : ClassVisitor(Opcodes.ASM9, next) {
+            private val guard = "it/wonderflix/tv/offline/DownloadGuard"
+            private val process = "process(Ljava/net/HttpURLConnection;$continuation"
+            private val failure = "prepResumeAfterFailure($continuation"
+            private val resume = "determineIfResume()Z"
+            private val missing = mutableSetOf(
+                process, failure, resume, "requiredStartByte:J", "serverAcceptsRanges:Z", "tempFilePath:Ljava/lang/String;",
+            )
 
             override fun visitField(
                 access: Int, name: String, descriptor: String, signature: String?, value: Any?,
@@ -220,26 +267,79 @@ abstract class BackgroundResumeFix : AsmClassVisitorFactory<InstrumentationParam
             override fun visitMethod(
                 access: Int, name: String, descriptor: String, signature: String?, exceptions: Array<out String>?,
             ): MethodVisitor? {
-                val method = super.visitMethod(access, name, descriptor, signature, exceptions)
-                if (name != target) return method
-                missing -= target
-                return object : MethodVisitor(Opcodes.ASM9, method) {
-                    override fun visitCode() {
-                        super.visitCode()
-                        visitVarInsn(Opcodes.ALOAD, 0)
-                        visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, added, "()V", false)
+                missing -= name + descriptor
+                val renamed = if (name + descriptor == resume) "wonderflixPackageResume" else name
+                val method = super.visitMethod(access, renamed, descriptor, signature, exceptions)
+                return when (name + descriptor) {
+                    process -> object : MethodVisitor(Opcodes.ASM9, method) {
+                        override fun visitCode() {
+                            super.visitCode()
+                            visitVarInsn(Opcodes.ALOAD, 0)
+                            visitVarInsn(Opcodes.ALOAD, 1)
+                            visitMethodInsn(
+                                Opcodes.INVOKEVIRTUAL, runner, "wonderflixCheck", "(Ljava/net/HttpURLConnection;)V", false,
+                            )
+                        }
                     }
+                    failure -> object : MethodVisitor(Opcodes.ASM9, method) {
+                        override fun visitCode() {
+                            super.visitCode()
+                            visitVarInsn(Opcodes.ALOAD, 0)
+                            visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "wonderflixKeepPartialBytes", "()V", false)
+                        }
+                    }
+                    else -> method
                 }
             }
 
             override fun visitEnd() {
                 check(missing.isEmpty()) {
-                    "background_downloader non ha più $missing: rivedi BackgroundResumeFix in build.gradle.kts"
+                    "background_downloader non ha più $missing: rivedi BackgroundDownloadFix in build.gradle.kts"
+                }
+                // DownloadGuard.checkResponse(this, connection)
+                // tempFilePath = DownloadGuard.tempPath(this, tempFilePath)
+                add("wonderflixCheck", "(Ljava/net/HttpURLConnection;)V", 3, 2) {
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.ALOAD, 1)
+                    visitMethodInsn(
+                        Opcodes.INVOKESTATIC, guard, "checkResponse", "(L$runner;Ljava/net/HttpURLConnection;)V", false,
+                    )
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitFieldInsn(Opcodes.GETFIELD, runner, "tempFilePath", "Ljava/lang/String;")
+                    setTempPath()
+                    visitInsn(Opcodes.RETURN)
+                }
+                // val own = DownloadGuard.ownBytes(this)
+                // if (own == 0L) return wonderflixPackageResume()
+                // requiredStartByte = own; tempFilePath = DownloadGuard.tempPath(this, ""); return true
+                add("determineIfResume", "()Z", 4, 3) {
+                    val own = Label()
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitMethodInsn(Opcodes.INVOKESTATIC, guard, "ownBytes", "(L$runner;)J", false)
+                    visitVarInsn(Opcodes.LSTORE, 1)
+                    visitVarInsn(Opcodes.LLOAD, 1)
+                    visitInsn(Opcodes.LCONST_0)
+                    visitInsn(Opcodes.LCMP)
+                    visitJumpInsn(Opcodes.IFNE, own)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "wonderflixPackageResume", "()Z", false)
+                    visitInsn(Opcodes.IRETURN)
+                    visitLabel(own)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.LLOAD, 1)
+                    visitFieldInsn(Opcodes.PUTFIELD, runner, "requiredStartByte", "J")
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitVarInsn(Opcodes.ALOAD, 0)
+                    visitLdcInsn("")
+                    setTempPath()
+                    visitInsn(Opcodes.ICONST_1)
+                    visitInsn(Opcodes.IRETURN)
                 }
                 // if (isResume && startByte == 0L) { startByte = requiredStartByte; serverAcceptsRanges = true }
-                val end = Label()
-                super.visitMethod(Opcodes.ACC_PUBLIC, added, "()V", null, null).run {
-                    visitCode()
+                add("wonderflixKeepPartialBytes", "()V", 4, 1) {
+                    val end = Label()
                     visitVarInsn(Opcodes.ALOAD, 0)
                     visitMethodInsn(Opcodes.INVOKEVIRTUAL, runner, "isResume", "()Z", false)
                     visitJumpInsn(Opcodes.IFEQ, end)
@@ -257,13 +357,25 @@ abstract class BackgroundResumeFix : AsmClassVisitorFactory<InstrumentationParam
                     visitFieldInsn(Opcodes.PUTFIELD, runner, "serverAcceptsRanges", "Z")
                     visitLabel(end)
                     visitInsn(Opcodes.RETURN)
-                    visitMaxs(4, 1)
-                    visitEnd()
                 }
                 super.visitEnd()
             }
+
+            private fun add(name: String, descriptor: String, stack: Int, locals: Int, code: MethodVisitor.() -> Unit) =
+                super.visitMethod(Opcodes.ACC_PUBLIC, name, descriptor, null, null).run {
+                    visitCode()
+                    code()
+                    visitMaxs(stack, locals)
+                    visitEnd()
+                }
+
+            private fun MethodVisitor.setTempPath() {
+                visitMethodInsn(
+                    Opcodes.INVOKESTATIC, guard, "tempPath", "(L$runner;Ljava/lang/String;)Ljava/lang/String;", false,
+                )
+                visitFieldInsn(Opcodes.PUTFIELD, runner, "tempFilePath", "Ljava/lang/String;")
+            }
         }
-    }
 }
 
 androidComponents {
@@ -274,7 +386,7 @@ androidComponents {
         )
     }
     onVariants(selector().withFlavor("device" to "mobile")) { variant ->
-        variant.instrumentation.transformClassesWith(BackgroundResumeFix::class.java, InstrumentationScope.ALL) {}
+        variant.instrumentation.transformClassesWith(BackgroundDownloadFix::class.java, InstrumentationScope.ALL) {}
         variant.instrumentation.setAsmFramesComputationMode(
             FramesComputationMode.COMPUTE_FRAMES_FOR_INSTRUMENTED_METHODS,
         )
