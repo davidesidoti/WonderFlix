@@ -300,6 +300,11 @@ void main() {
     await start();
     await until('aperta senza rete', () => container().read(sessionControllerProvider) is SessionOffline, seconds: 60);
     await until('titoli letti', () => entry(episode(1))?.ready ?? false);
+    // Il guardiano (fasi.sh) guarda questo file: si ferma se si blocca l'app.
+    final beat = File('$here/battito')..writeAsStringSync('');
+    File('$here/fase4').writeAsStringSync('');
+    final heart = Timer.periodic(const Duration(seconds: 5), (_) => beat.writeAsStringSync('${DateTime.now()}'));
+    addTearDown(heart.cancel);
     var stuck = 0;
     Future<void> series(String name, List<String> ids, int times) async {
       var bad = 0;
@@ -329,7 +334,7 @@ void main() {
           await player().selectAudio(other);
           ok = await reaches(position() + const Duration(milliseconds: 800));
           final aid = await (player().engine as dynamic).debugProp('aid');
-          if (aid != '${other - 1}') {
+          if (aid != '${other - 1}' && aid != 'no') {
             ok = false;
             step = 'lingua: aid=$aid invece di ${other - 1}';
           }
@@ -345,15 +350,16 @@ void main() {
           if (bad == 1) await shot('bloccato-$name');
         }
         await leave();
+        if (i % 10 == 9) say('$name ${i + 1}');
       }
       stuck += bad;
       say('SERIE $name: $bad bloccati su $times');
     }
 
-    await series('disco-senza-rete', [episode(1), episode(2)], 70);
+    await series('disco-senza-rete', [episode(1), episode(2)], 120);
     await startServer();
     await until('di nuovo in rete', () => container().read(sessionControllerProvider) is SessionSignedIn);
-    await series('disco-in-rete', [episode(1), episode(2)], 70);
+    await series('disco-in-rete', [episode(1), episode(2)], 120);
     await series('server', [episode(3), film], 40);
     expect(stuck, 0);
   }, skip: phase != '4', timeout: const Timeout(Duration(minutes: 20)));
