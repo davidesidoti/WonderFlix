@@ -45,3 +45,8 @@ class OpenSequence {
     if (pending) _current!.completeError(EngineOpenException(message));
   }
 }
+
+/// `false` per l'avviso di FFmpeg quando la decodifica hardware non parte: mpv
+/// passa da solo a quella software e il file si apre lo stesso.
+bool stopsOpening(String message) =>
+    !message.contains('Failed to allocate AVHWDeviceContext');

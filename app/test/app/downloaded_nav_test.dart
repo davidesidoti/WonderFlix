@@ -47,7 +47,12 @@ void main() {
         if (available) ...offlineTestOverrides(FakeOfflineController()),
       ],
     );
+    // Il logo occupa posto solo quando è caricato.
+    await tester.runAsync(() => precacheImage(
+        const AssetImage('assets/brand/logo.png'),
+        tester.element(find.byType(AppShell))));
     await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(Image).first).width, greaterThan(20));
   }
 
   /// Quanto resta tra le voci e i pulsanti a destra.
@@ -60,11 +65,15 @@ void main() {
   for (final locale in [const Locale('it'), const Locale('en')]) {
     testWidgets('con tutte le voci la barra ci sta: ${locale.languageCode}',
         (tester) async {
+      double? narrowest;
       for (final width in [1024.0, 1199.0, 1200.0, 1280.0]) {
         await pump(tester, width: width, locale: locale);
         expect(tester.takeException(), isNull, reason: '$width');
         // Resta posto per il titolo della pagina, almeno quanto a 1024.
-        expect(gap(tester), greaterThan(90), reason: '$width');
+        final space = gap(tester);
+        narrowest ??= space;
+        expect(space, greaterThan(50), reason: '$width');
+        expect(space, greaterThanOrEqualTo(narrowest), reason: '$width');
         expect(find.byKey(_item),
             width >= 1200 ? findsOneWidget : findsNothing,
             reason: '$width');

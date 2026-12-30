@@ -1052,7 +1052,8 @@ void main() {
       expect(resumed.headers['If-Range'], 'Mon, 01 Jan 2024 00:00:00 GMT');
       expect(resumed.creationTime, task.creationTime);
       expect(downloads.partials[_taskId]!.requiredStartByte, 300);
-      expect(downloads.partials[_taskId]!.tempFilepath, file.path);
+      expect(File(downloads.partials[_taskId]!.tempFilepath).absolute.uri,
+          file.absolute.uri);
       expect(file.lengthSync(), 300);
     });
 

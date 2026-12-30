@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import 'open_sequence.dart' show stopsOpening;
 import 'video_engine.dart';
 
 final _log = Logger('player');
@@ -59,7 +60,7 @@ class MediaKitEngine implements VideoEngine {
       }),
       // Un errore prima che la durata sia nota = il file non si è aperto.
       _player.stream.error.listen((message) {
-        if (opened && !loaded.isCompleted) {
+        if (opened && !loaded.isCompleted && stopsOpening(message)) {
           loaded.completeError(EngineOpenException(message));
         }
       }),
