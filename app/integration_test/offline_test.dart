@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:wonderflix/app/app.dart';
 import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
@@ -19,6 +20,8 @@ import 'package:wonderflix/features/offline/ui/offline_button.dart';
 import 'package:wonderflix/features/player/player_controller.dart';
 import 'package:wonderflix/features/player/player_screen.dart';
 import 'package:wonderflix/main.dart' as app;
+import 'package:wonderflix/ui/wf_buttons.dart';
+import 'package:wonderflix/ui/wf_choice_tile.dart';
 
 final env = Platform.environment;
 final here = env['E2E_DIR']!;
@@ -131,7 +134,7 @@ void main() {
     final onError = FlutterError.onError;
     unawaited(app.main());
     await until('app avviata', () => find.byType(WonderflixApp).evaluate().isNotEmpty);
-    addTearDown(() => FlutterError.onError = onError);
+    FlutterError.onError = onError;
   }
 
   PlayerController player() {
@@ -195,13 +198,14 @@ void main() {
     await until('film ripreso e finito', () => entry(film)!.ready, seconds: 120);
 
     go('/item/$series');
-    await until('Scarica della serie', () => find.text('Download').evaluate().isNotEmpty);
-    await wait(1);
-    await t.tap(find.text('Download').first);
-    await until('scelta degli episodi', () => find.text('Download 3 episodes').evaluate().isNotEmpty);
+    await until('Scarica della serie', () => find.byIcon(LucideIcons.arrowDownToLine).evaluate().isNotEmpty);
+    await wait(2);
+    await t.tap(find.byIcon(LucideIcons.arrowDownToLine).first);
+    final confirm = find.widgetWithIcon(WfButton, LucideIcons.arrowDownToLine);
+    await until('scelta degli episodi', () => find.byType(WfChoiceTile).evaluate().length == 2);
     await wait(1);
     await shot('3-serie');
-    await t.tap(find.text('Download 3 episodes'));
+    await t.tap(confirm.last);
     await until('3 episodi pronti', () => [1, 2, 3].every((n) => entry(episode(n))?.ready ?? false), seconds: 120);
 
     for (final id in [film, episode(1), episode(2), episode(3)]) {
