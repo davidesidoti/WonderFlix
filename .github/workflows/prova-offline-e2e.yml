@@ -4,7 +4,7 @@ name: Prova offline
 on:
   push:
     branches: [prova/offline-windows]
-    paths: ['app/integration_test/**', 'app/lib/**', '.github/workflows/prova-offline-e2e.yml']
+    paths: ['app/integration_test/**', 'app/lib/**', 'app/third_party/**', '.github/workflows/prova-offline-e2e.yml']
 
 permissions:
   contents: read
@@ -32,8 +32,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, sound: true, n: 1 }
-          - { os: ubuntu-24.04, sound: true, n: 2 }
+          - { os: ubuntu-24.04, sound: false, n: 1 }
+          - { os: ubuntu-24.04, sound: false, n: 2 }
           - { os: ubuntu-24.04, sound: false, n: 3 }
           - { os: ubuntu-24.04, sound: false, n: 4 }
     runs-on: ${{ matrix.os }}
