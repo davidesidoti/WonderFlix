@@ -109,7 +109,7 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 100));
     }
-    say('OK $what (${watch.elapsed.inMilliseconds} ms)');
+    if (phase != '4' || !what.startsWith('player')) say('OK $what (${watch.elapsed.inMilliseconds} ms)');
   }
 
   Future<void> wait(int seconds) async {
@@ -293,4 +293,50 @@ void main() {
     expect(left, [episode(1), episode(2)]);
     say('OK restano solo i due episodi: $left');
   }, skip: phase != '3', timeout: const Timeout(Duration(minutes: 3)));
+
+  testWidgets('tante aperture di fila', (t) async {
+    tester = t;
+    addTearDown(stopServer);
+    await start();
+    await until('aperta senza rete', () => container().read(sessionControllerProvider) is SessionOffline, seconds: 60);
+    await until('titoli letti', () => entry(episode(1))?.ready ?? false);
+    var stuck = 0;
+    Future<void> series(String name, List<String> ids, int times) async {
+      var bad = 0;
+      for (var i = 0; i < times; i++) {
+        unawaited(GoRouter.of(t.element(find.byType(Navigator).last)).push('/play/${ids[i % ids.length]}'));
+        final watch = Stopwatch()..start();
+        Duration position() {
+          try {
+            return player().engine.position;
+          } on StateError {
+            return Duration.zero;
+          }
+        }
+        while (position() < const Duration(milliseconds: 800) && watch.elapsed.inSeconds < 10) {
+          await t.pump(const Duration(milliseconds: 50));
+        }
+        if (position() < const Duration(milliseconds: 800)) {
+          bad++;
+          final engine = player().engine as dynamic;
+          final values = <String>[];
+          for (final p in ['path', 'time-pos', 'duration', 'pause', 'core-idle', 'idle-active', 'paused-for-cache', 'cache-buffering-state', 'aid', 'vid', 'sid', 'current-ao', 'current-vo', 'hwdec-current', 'eof-reached', 'seeking', 'vo-configured', 'estimated-frame-number', 'video-params/w', 'frame-drop-count']) {
+            values.add('$p=${await engine.debugProp(p)}');
+          }
+          say('BLOCCATO $name #$i: ${view().status} playing=${view().playing} buffering=${view().buffering} err=${view().error} $values');
+          if (bad == 1) await shot('bloccato-$name');
+        }
+        await leave();
+      }
+      stuck += bad;
+      say('SERIE $name: $bad bloccati su $times');
+    }
+
+    await series('disco-senza-rete', [episode(1), episode(2)], 25);
+    await startServer();
+    await until('di nuovo in rete', () => container().read(sessionControllerProvider) is SessionSignedIn);
+    await series('disco-in-rete', [episode(1), episode(2)], 25);
+    await series('server', [episode(3), film], 25);
+    expect(stuck, 0);
+  }, skip: phase != '4', timeout: const Timeout(Duration(minutes: 12)));
 }
