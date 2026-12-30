@@ -90,6 +90,31 @@ Future<void> confirmLogout(BuildContext context, WidgetRef ref) async {
   await session.logout();
 }
 
+/// "Rimuovi dal menu" su Linux è il modo di disinstallare: con dei titoli
+/// scaricati, di qualunque profilo, chiede prima e poi li cancella. `false` se
+/// l'utente ci ripensa.
+Future<bool> confirmDeleteAllForUninstall(
+    BuildContext context, WidgetRef ref) async {
+  final l = AppLocalizations.of(context);
+  final container = ProviderScope.containerOf(context, listen: false);
+  final controller = container.read(offlineControllerProvider.notifier);
+  final (:count, :bytes) = await controller.summaryOfAll();
+  if (count > 0) {
+    if (!context.mounted) return false;
+    final confirmed = await showWfConfirmDialog(
+      context,
+      title: l.offlineUninstallTitle,
+      message: l.offlineUninstallBody(count, offlineSize(l, bytes)),
+      confirmLabel: l.settingsRemoveFromMenu,
+      cancelLabel: l.profilesCancel,
+    );
+    if (!confirmed) return false;
+  }
+  await controller.deleteAll();
+  container.invalidate(offlineSpaceProvider);
+  return true;
+}
+
 /// L'avviso che un download è partito, con "Vai agli scaricati".
 void showOfflineStarted(BuildContext context) {
   final l = AppLocalizations.of(context);

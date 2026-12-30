@@ -36,6 +36,9 @@ abstract class OfflineStore {
   /// Toglie tutto quello che ha scaricato [userId].
   Future<void> deleteUser(String userId);
 
+  /// Toglie tutto, di ogni utente: si disinstalla l'app.
+  Future<void> deleteAll();
+
   /// I progressi di [userId] che il server non ha ancora. Restano anche se il
   /// titolo si cancella. Un file illeggibile vale come nessuno.
   Future<List<OfflineProgress>> loadProgress(String userId);

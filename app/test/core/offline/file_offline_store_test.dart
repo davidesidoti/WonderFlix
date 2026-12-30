@@ -17,7 +17,9 @@ void main() {
     root = await Directory.systemTemp.createTemp('wf-offline-test');
     store = FileOfflineStore(root);
   });
-  tearDown(() => root.delete(recursive: true));
+  tearDown(() async {
+    if (await root.exists()) await root.delete(recursive: true);
+  });
 
   test('una voce salvata si rilegge uguale', () async {
     final entry = testOfflineEntry().copyWith(
@@ -88,6 +90,11 @@ void main() {
     expect((await store.load()).map((e) => e.id), {b.id, other.id});
     await store.deleteUser('u1');
     expect((await store.load()).single.id, other.id);
+    await store.deleteAll();
+    expect(await store.load(), isEmpty);
+    expect(store.root.existsSync(), isFalse);
+    // Non lancia se non c'è niente.
+    await store.deleteAll();
   });
 
   test('una cancellazione a metà non torna e si finisce alla lettura',

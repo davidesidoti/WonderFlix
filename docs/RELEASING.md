@@ -91,7 +91,7 @@ Prima di accenderla: passare i Secrets via `env:` invece che nello script, usare
 
 - Per utente, senza permessi di amministratore: `%LocalAppData%\Programs\WonderFlix`.
 - Collegamenti su Start e Desktop; disinstallazione da *Impostazioni → App*.
-- La disinstallazione toglie il programma. Log, preferenze e credenziali restano (log in `%LocalAppData%\WonderFlix`, profili e token in `%AppData%\it.wonderflix\WonderFlix\flutter_secure_storage.dat`, un file cifrato con DPAPI).
+- La disinstallazione toglie il programma e i titoli scaricati (`%LocalAppData%\WonderFlix\offline`); un aggiornamento li tiene. Log, preferenze e credenziali restano (log in `%LocalAppData%\WonderFlix`, profili e token in `%AppData%\it.wonderflix\WonderFlix\flutter_secure_storage.dat`, un file cifrato con DPAPI).
 - Linux: l'AppImage non si installa; si mette in una cartella dell'utente (es. `~/Applications`) e si apre. A ogni avvio l'app scrive, se mancano o sono cambiati, `~/.local/share/applications/it.wonderflix.WonderFlix.desktop` e l'icona in `~/.local/share/icons/hicolor/256x256/apps/`; se un altro programma (l'installer di AppImage di CachyOS, AppImageLauncher, Gear Lever) ha già messo la stessa AppImage nel menu, la sua voce non la scrive e toglie quella vecchia. Per disinstallare: Impostazioni → "Rimuovi dal menu", poi si cancella il file. Profili e token stanno nel portachiavi (KWallet o GNOME Keyring), i log in `~/.local/state/wonderflix/logs`.
 
 ## Checklist dei test manuali
@@ -107,6 +107,7 @@ Prima di ogni release, su un utente di prova:
   - [ ] Scarica una stagione: "Solo i non visti" e "Tutti" con numero e peso giusti; gli episodi già scaricati non si contano.
   - [ ] Android: schermo spento per oltre 10 minuti (sopra e sotto Android 14); passaggio Wi-Fi → dati con "solo Wi-Fi" acceso; telefono riavviato a metà (riprende aprendo l'app); app tolta dai recenti.
   - [ ] PC: app chiusa a metà e riaperta: riprende da dove era.
+  - [ ] Disinstallare cancella gli scaricati, aggiornare no: Android, Windows, Linux ("Rimuovi dal menu", con la conferma).
   - [ ] Android senza decoder Dolby (l'emulatore non ne ha): un film AC3 o EAC3 e uno DTS, in streaming e scaricati, si sentono senza conversione. Da rifare a ogni aggiornamento di Media3.
   - [ ] Modalità aereo e app riaperta: si apre su Scaricati. Un film con PGS e uno con ASS, tracce audio, anteprime della barra, salto dell'intro, episodio successivo.
   - [ ] Rete tornata durante un video: non si ferma; uscendo, "Di nuovo online" e la posizione arriva a jellyfin-web.

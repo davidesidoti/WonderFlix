@@ -60,6 +60,11 @@ Una cartella per utente e titolo, nella cartella dati privata dell'app: `offline
 - Un file solo, scritto a parte e poi rinominato: stato e dati non sono mai di due momenti diversi. Il token non si salva mai lì.
 - **Un titolo è "pronto" solo quando** il video ha la dimensione dichiarata dal server e gli altri file obbligatori ci sono. Immagini, trickplay e segmenti sono facoltativi: se mancano il titolo si guarda lo stesso.
 - All'avvio i download interrotti dalla chiusura dell'app ripartono da soli; quelli messi in pausa dall'utente restano in pausa. Un titolo pronto senza il suo video torna "da scaricare". Si tolgono da soli solo i resti di una cancellazione non finita.
+- **Disinstallare cancella i titoli scaricati, su ogni piattaforma** (deciso dall'utente il 2026-12-30); un aggiornamento li tiene.
+  - Android: lo fa il sistema, la cartella è privata e senza backup.
+  - Windows: il disinstallatore, che lo dice nella domanda.
+  - Linux: "Rimuovi dal menu" nelle Impostazioni, con una conferma se ci sono titoli. Chi cancella solo il file AppImage li lascia in `~/.local/share/wonderflix/offline`: lì l'app non può fare niente.
+  - iPhone e iPad (piano D): togliere l'app dalla Home deve cancellare i dati; da provare.
 
 ## 6. Scaricare
 

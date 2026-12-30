@@ -62,6 +62,18 @@ class FakeOfflineController extends OfflineController {
     _change(itemId, OfflineStatus.queued);
   }
 
+  bool deletedAll = false;
+
+  @override
+  Future<({int bytes, int count})> summaryOfAll() async =>
+      (count: state.entries.length, bytes: state.usedBytes);
+
+  @override
+  Future<void> deleteAll() async {
+    deletedAll = true;
+    _set(const []);
+  }
+
   @override
   Future<void> deleteEntries(Iterable<OfflineEntry> entries) =>
       delete([for (final entry in entries) entry.itemId]);

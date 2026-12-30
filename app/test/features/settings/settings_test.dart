@@ -10,11 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wonderflix/app/providers.dart';
 import 'package:wonderflix/app/window_setup.dart';
 import 'package:wonderflix/core/jellyfin/api_exception.dart';
+import 'package:wonderflix/core/offline/offline_models.dart';
 import 'package:wonderflix/core/platform/host_platform.dart';
 import 'package:wonderflix/features/account/account_providers.dart';
 import 'package:wonderflix/features/auth/session_controller.dart';
 import 'package:wonderflix/features/admin/admin_kit.dart';
 import 'package:wonderflix/features/home/home_rows_editor.dart';
+import 'package:wonderflix/features/offline/offline_controller.dart';
 import 'package:wonderflix/features/settings/diagnostics.dart';
 import 'package:wonderflix/features/settings/language_preferences.dart';
 import 'package:wonderflix/features/settings/locale_controller.dart';
@@ -28,6 +30,8 @@ import 'package:wonderflix/ui/user_avatar.dart';
 
 import '../../support/fake_session_controller.dart';
 import '../../support/home_fakes.dart';
+import '../../support/offline_controller_fake.dart';
+import '../../support/offline_fakes.dart';
 import '../../support/pump_app.dart';
 import '../../support/settings_fakes.dart';
 import '../../support/test_data.dart';
@@ -459,6 +463,35 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(removed, 1);
+    expect(find.text('WonderFlix rimosso dal menu'), findsOneWidget);
+  });
+
+  testWidgets('sezione Supporto: "Rimuovi dal menu" cancella gli scaricati',
+      (tester) async {
+    var removed = 0;
+    final offline = FakeOfflineController([
+      testOfflineEntry(status: OfflineStatus.ready),
+      testOfflineEntry(userId: 'u2', itemId: 'm2', status: OfflineStatus.ready),
+    ]);
+    await pumpApp(tester, const Scaffold(body: SupportSection()), overrides: [
+      hostPlatformProvider.overrideWithValue(HostPlatform.linux),
+      appImagePathProvider.overrideWithValue('/home/u/WonderFlix.AppImage'),
+      removeDesktopEntryProvider.overrideWithValue(() async => removed++),
+      offlineControllerProvider.overrideWith(() => offline),
+    ]);
+
+    await tester.tap(find.text('Rimuovi dal menu'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('i 2 titoli scaricati'), findsOneWidget);
+    await tester.tap(find.text('Annulla'));
+    await tester.pumpAndSettle();
+    expect((offline.deletedAll, removed), (false, 0));
+
+    await tester.tap(find.text('Rimuovi dal menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rimuovi dal menu').last);
+    await tester.pumpAndSettle();
+    expect((offline.deletedAll, removed), (true, 1));
     expect(find.text('WonderFlix rimosso dal menu'), findsOneWidget);
   });
 

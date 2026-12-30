@@ -87,6 +87,11 @@ class FakeOfflineStore implements OfflineStore {
     files.removeWhere((path, _) => path.startsWith('${entry.id}/'));
   }
 
+  bool deletedAll = false;
+
+  @override
+  Future<void> deleteAll() async => deletedAll = true;
+
   @override
   Future<void> deleteUser(String userId) async {
     final prefix = offlineId(userId, '');
