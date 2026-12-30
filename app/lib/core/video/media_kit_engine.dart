@@ -102,6 +102,10 @@ class MediaKitEngine implements VideoEngine {
     // media_kit usa 5 s: pochi per l'avvio della transcodifica HLS o per
     // l'estrazione di un sottotitolo su un server lento.
     await _native.setProperty('network-timeout', '$networkTimeoutSeconds');
+    // Senza una scheda audio mpv toglie la traccia; rimetterla in [selectAudio]
+    // a volte bloccava un file del disco sul primo fotogramma. Così il video
+    // va, muto.
+    await _native.setProperty('audio-fallback-to-null', 'yes');
   }
 
   @override
