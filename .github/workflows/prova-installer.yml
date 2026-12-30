@@ -1,0 +1,59 @@
+name: Prova installer
+
+# Solo per il ramo usa e getta prova/offline-windows. Al posto dell'app c'è un
+# exe qualunque: si prova lo script di Inno Setup, non l'app.
+on:
+  push:
+    branches: [prova/offline-windows]
+    paths: ['app/installer/**', '.github/workflows/prova-installer.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run: { shell: pwsh, working-directory: app }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          choco install innosetup --version=6.7.1 -y --no-progress --allow-downgrade
+          if ($LASTEXITCODE -notin 0, 1641, 3010) { exit 1 }
+          exit 0
+      - run: |
+          $ErrorActionPreference = 'Stop'
+          $rel = 'build\windows\x64\runner\Release'
+          New-Item -ItemType Directory -Force "$rel\data" | Out-Null
+          Copy-Item "$env:WINDIR\System32\whoami.exe" "$rel\wonderflix.exe"
+          Set-Content "$rel\data\x" x
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          Copy-Item integration_test\wonderflix-main.iss installer\vecchio.iss
+          & $iscc /Q /DAppVersion=1.0.0 installer\vecchio.iss; if ($LASTEXITCODE) { exit 1 }
+          & $iscc /Q /DAppVersion=1.0.1 installer\wonderflix.iss; if ($LASTEXITCODE) { exit 1 }
+
+          $data = "$env:LOCALAPPDATA\WonderFlix"
+          $app = "$env:LOCALAPPDATA\Programs\WonderFlix"
+          function Check($what, $ok) { if (-not $ok) { Write-Error "NO: $what"; exit 1 }; "OK: $what" }
+          function Install($version) {
+            $p = Start-Process "dist\WonderFlix-Setup-$version.exe" '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru
+            Check "installata $version" ($p.ExitCode -eq 0 -and (Test-Path "$app\wonderflix.exe"))
+          }
+          Install '1.0.0'
+          $film = "$data\offline\u1\m1\video.mkv"
+          foreach ($f in $film, "$data\offline\u2\m2\entry.json", "$data\offline-prova\u1\video.mkv", "$data\logs\app.log") {
+            New-Item -ItemType Directory -Force (Split-Path $f) | Out-Null
+            Set-Content $f prova
+          }
+          (Get-Item $film).IsReadOnly = $true
+          Install '1.0.1'
+          Check 'aggiornare tiene i titoli' ((Test-Path $film) -and (Test-Path "$data\offline\u2\m2\entry.json"))
+          Install '1.0.1'
+          Check 'reinstallare sopra tiene i titoli' (Test-Path $film)
+          Start-Process "$app\unins000.exe" '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          for ($i = 0; $i -lt 60 -and (Test-Path "$app\unins000.exe"); $i++) { Start-Sleep -Milliseconds 500 }
+          Start-Sleep 2
+          Check 'app tolta' (-not (Test-Path "$app\wonderflix.exe"))
+          Check 'titoli scaricati tolti' (-not (Test-Path "$data\offline"))
+          Check 'il resto è rimasto' ((Test-Path "$data\offline-prova\u1\video.mkv") -and (Test-Path "$data\logs\app.log"))

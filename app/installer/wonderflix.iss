@@ -52,6 +52,10 @@ ChangesAssociations=yes
 Name: "italian"; MessagesFile: "compiler:Languages\Italian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+italian.ConfirmUninstall=Vuoi rimuovere %1? Si cancellano anche i titoli scaricati.
+english.ConfirmUninstall=Do you want to remove %1? Downloaded titles will be deleted too.
+
 [CustomMessages]
 italian.CloseWonderFlix=WonderFlix è aperto. Chiudilo e premi Riprova.
 english.CloseWonderFlix=WonderFlix is running. Close it and press Retry.
@@ -80,6 +84,9 @@ Filename: "{app}\{#AppExe}"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
+; I titoli scaricati (lib/core/offline/offline_root.dart). L'aggiornamento non
+; passa da qui: li tiene.
+Type: filesandordirs; Name: "{localappdata}\{#AppName}\offline"
 
 [Code]
 const
