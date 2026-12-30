@@ -48,6 +48,11 @@ class MediaKitEngine implements VideoEngine {
     await _configure();
     // Azzera lo stato del file precedente (durata compresa) prima di aprire.
     await _player.stop();
+    // Un file del disco si legge senza la cache di media_kit: arrivava subito
+    // in fondo al file, e un cambio di traccia in quel momento a volte lasciava
+    // mpv fermo per sempre (`paused-for-cache`).
+    await _native.setProperty(
+        'cache', source.url.startsWith('file:') ? 'no' : 'yes');
     final loaded = Completer<void>();
     // L'eventuale errore viene letto più sotto: evita che risulti "non gestito".
     loaded.future.ignore();
@@ -102,10 +107,6 @@ class MediaKitEngine implements VideoEngine {
     // media_kit usa 5 s: pochi per l'avvio della transcodifica HLS o per
     // l'estrazione di un sottotitolo su un server lento.
     await _native.setProperty('network-timeout', '$networkTimeoutSeconds');
-    // Senza una scheda audio mpv toglie la traccia; rimetterla in [selectAudio]
-    // a volte bloccava un file del disco sul primo fotogramma. Così il video
-    // va, muto.
-    await _native.setProperty('audio-fallback-to-null', 'yes');
   }
 
   @override
