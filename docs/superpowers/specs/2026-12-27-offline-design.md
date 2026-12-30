@@ -1,6 +1,6 @@
 # WonderFlix — Guardare senza rete
 
-Data: 2026-12-27. Stato: **approvata dall'utente il 2026-12-28**. La prova su iPhone (§9) è riuscita lo stesso giorno; resta da vedere se i file ci sono ancora il giorno dopo.
+Data: 2026-12-27. Stato: **approvata dall'utente il 2026-12-28**. La prova su iPhone (§9) è riuscita lo stesso giorno. Il 2026-12-30 l'utente ha confermato che sull'iPhone il titolo scaricato resta anche nei giorni dopo.
 
 Origine: idea 3 di `docs/IDEE.md` ("Download per la visione offline") e handoff del 2026-09-30.
 
@@ -134,7 +134,7 @@ Limiti da dire nell'interfaccia:
 - Cinque segmenti hanno dato 404 e sono arrivati al secondo tentativo: i tentativi servono anche con la rete buona. Il piano D ne cerca la causa.
 - Dopo i passaggi in background il download è ripartito da solo.
 - Da provare nel piano D: il film intero, non solo i salti, perché una ripresa del server può lasciare buchi tra i segmenti.
-- Manca il criterio 3 (il giorno dopo).
+- Criterio 3 (il giorno dopo) superato: confermato dall'utente il 2026-12-30.
 
 ## 10. Interfaccia
 
