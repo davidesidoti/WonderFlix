@@ -313,17 +313,35 @@ void main() {
             return Duration.zero;
           }
         }
-        while (position() < const Duration(milliseconds: 800) && watch.elapsed.inSeconds < 10) {
-          await t.pump(const Duration(milliseconds: 50));
+        Future<bool> reaches(Duration target) async {
+          watch.reset();
+          while (position() < target && watch.elapsed.inSeconds < 10) {
+            await t.pump(const Duration(milliseconds: 50));
+          }
+          return position() >= target;
         }
-        if (position() < const Duration(milliseconds: 800)) {
+        var step = 'apertura';
+        var ok = await reaches(const Duration(milliseconds: 800));
+        if (ok) {
+          // Cambio di lingua durante il video.
+          step = 'lingua';
+          final other = view().audioIndex == 2 ? 3 : 2;
+          await player().selectAudio(other);
+          ok = await reaches(position() + const Duration(milliseconds: 800));
+          final aid = await (player().engine as dynamic).debugProp('aid');
+          if (aid != '${other - 1}') {
+            ok = false;
+            step = 'lingua: aid=$aid invece di ${other - 1}';
+          }
+        }
+        if (!ok) {
           bad++;
           final engine = player().engine as dynamic;
           final values = <String>[];
           for (final p in ['path', 'time-pos', 'duration', 'pause', 'core-idle', 'idle-active', 'paused-for-cache', 'cache-buffering-state', 'aid', 'vid', 'sid', 'current-ao', 'current-vo', 'hwdec-current', 'eof-reached', 'seeking', 'vo-configured', 'estimated-frame-number', 'video-params/w', 'frame-drop-count']) {
             values.add('$p=${await engine.debugProp(p)}');
           }
-          say('BLOCCATO $name #$i: ${view().status} playing=${view().playing} buffering=${view().buffering} err=${view().error} $values');
+          say('BLOCCATO $name #$i ($step): ${view().status} playing=${view().playing} buffering=${view().buffering} err=${view().error} $values');
           if (bad == 1) await shot('bloccato-$name');
         }
         await leave();

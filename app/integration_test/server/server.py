@@ -22,7 +22,7 @@ def source(i):
         {'Index': 2, 'Type': 'Audio', 'Codec': CODEC[files[i]], 'Language': 'ita', 'DisplayTitle': 'Italiano', 'IsDefault': True, 'Channels': 6},
         {'Index': 3, 'Type': 'Audio', 'Codec': CODEC[files[i]], 'Language': 'eng', 'DisplayTitle': 'English', 'Channels': 6},
         {'Index': 4, 'Type': 'Subtitle', 'Codec': 'subrip', 'IsExternal': False, 'Language': 'ita', 'DisplayTitle': 'Nel file', 'IsTextSubtitleStream': True, 'DeliveryMethod': 'Embed'}]
-    return {'Id': i, 'Name': 'orig', 'Path': '/srv/' + files[i], 'Container': 'mkv', 'Size': os.path.getsize(f'{D}/{files[i]}'), 'RunTimeTicks': (25 if ep else 60) * 10**7, 'SupportsDirectPlay': True, 'SupportsDirectStream': True, 'SupportsTranscoding': False, 'DefaultAudioStreamIndex': 2, 'DefaultSubtitleStreamIndex': 0, 'MediaStreams': st}
+    return {'Id': i, 'Name': 'orig', 'Path': '/srv/' + files[i], 'Container': 'mkv', 'Size': os.path.getsize(f'{D}/{files[i]}'), 'RunTimeTicks': (25 if ep else 60) * 10**7, 'SupportsDirectPlay': True, 'SupportsDirectStream': True, 'SupportsTranscoding': False, 'DefaultAudioStreamIndex': 3 if i == EPS[1] else 2, 'DefaultSubtitleStreamIndex': 0, 'MediaStreams': st}
 def item(i):
     b = {'Id': i, 'UserData': dict(ud[i]), 'ImageTags': {'Primary': 'p' + i[:2]}, 'BackdropImageTags': ['b' + i[:2]], 'ServerId': 's', 'People': [], 'Genres': ['Dramma']}
     if i == S1: return b | {'Type': 'Series', 'Name': 'Serie di prova', 'ProductionYear': 2020, 'ChildCount': 1, 'RecursiveItemCount': 3}
