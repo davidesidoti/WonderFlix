@@ -49,11 +49,13 @@ dependencies:
   web: ^1.1.1
   window_manager: ^0.5.2
 
-# Copia di media_kit_video 2.0.1 (senza example/) con una sola modifica, in
-# windows/angle_surface_manager.cc e .h: la texture del video viene copiata da
-# ANGLESurfaceManager::Draw, sul dispositivo che l'ha disegnata, e non più da
-# Read (fotogrammi neri e scatti con un gioco in primo piano). Le righe
-# cambiate sono segnate "WonderFlix:".
+# Copia di media_kit_video 2.0.1 (senza example/) con due modifiche, segnate
+# "WonderFlix:" nelle righe cambiate:
+# - windows/angle_surface_manager.cc e .h: la texture del video viene copiata da
+#   ANGLESurfaceManager::Draw, sul dispositivo che l'ha disegnata, e non più da
+#   Read (fotogrammi neri e scatti con un gioco in primo piano);
+# - linux/video_output.cc: chiudendo un video, i fotogrammi ancora in attesa si
+#   tolgono dalla coda (senza EGL l'app a volte si bloccava o si chiudeva).
 dependency_overrides:
   media_kit_video:
     path: third_party/media_kit_video

@@ -45,6 +45,11 @@ static void video_output_dispose(GObject* object) {
   if (self->render_context) {
     mpv_render_context_set_update_callback(self->render_context, NULL, NULL);
   }
+  // WonderFlix: frames requested before that are still waiting on the main
+  // loop, with a pointer to this object. Left there, they ran on freed memory:
+  // the app hung on the cleared mutex, or crashed.
+  while (g_idle_remove_by_data(self)) {
+  }
 
   // H/W
   if (self->texture_gl) {
@@ -271,7 +276,9 @@ VideoOutput* video_output_new(FlTextureRegistrar* texture_registrar,
         mpv_render_context_set_update_callback(
             self->render_context,
             [](void* data) {
-              gdk_threads_add_idle(
+              // WonderFlix: was gdk_threads_add_idle, which wraps |data| and can't
+              // be removed in |video_output_dispose|.
+              g_idle_add(
                   [](gpointer data) -> gboolean {
                     VideoOutput* self = (VideoOutput*)data;
                     if (self->destroyed) {
