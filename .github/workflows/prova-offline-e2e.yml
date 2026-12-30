@@ -31,7 +31,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        include:
+          - { os: windows-latest, sound: true }
+          - { os: ubuntu-24.04, sound: true }
+          - { os: ubuntu-24.04, sound: false }
+          - { os: windows-latest, sound: false }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -48,6 +52,8 @@ jobs:
           sudo apt-get install -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libsecret-1-dev libnotify-dev xvfb gnome-keyring dbus-x11 imagemagick libgl1-mesa-dri
       - uses: subosito/flutter-action@v2
         with: { channel: stable, flutter-version: 3.47.5, cache: true }
+      - uses: LABSN/sound-ci-helpers@19599c3a177e6420c061a473b5aa63d1bc73c925
+        if: matrix.sound
       - uses: dtolnay/rust-toolchain@stable
         if: runner.os == 'Windows'
       - run: |
@@ -55,6 +61,7 @@ jobs:
           mkdir -p integration_test/server/shots
           # Il server finto non ha https.
           sed -i "s/server.scheme != 'https'/!server.scheme.startsWith('http')/" lib/config/app_config.dart
+          sed -i "s/  Future<void> play() => _player.play();/&\n  Future<String> debugProp(String n) => _native.getProperty(n);/" lib/core/video/media_kit_engine.dart
           echo '{"serverUrl":"http://127.0.0.1:18096","githubRepo":"hashdev512/wonderflix","discordAppId":"","supportUrl":"","accessRequestUrl":""}' > e2e.json
           cat > fasi.sh <<'S'
           r=0
@@ -80,7 +87,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-${{ runner.os }}
+          name: e2e-${{ runner.os }}-${{ matrix.sound }}
           path: |
             app/integration_test/server/shots
             app/integration_test/server/requests.log

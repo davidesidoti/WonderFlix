@@ -152,10 +152,21 @@ void main() {
     Duration position = Duration.zero;
     await until('$name: player aperto', () => find.byType(PlayerScreen).evaluate().isNotEmpty);
     final sub = player().engine.positionStream.listen((p) => position = p);
+    Future<void> state() async {
+      final engine = player().engine as dynamic;
+      final values = <String>[];
+      for (final p in ['time-pos', 'pause', 'core-idle', 'paused-for-cache', 'aid', 'vid', 'sid', 'current-ao', 'current-vo', 'audio-params', 'hwdec-current', 'eof-reached', 'seeking', 'track-list/count']) {
+        values.add('$p=${await engine.debugProp(p)}');
+      }
+      say('$name: ${view().status} playing=${view().playing} buffering=${view().buffering} pos=$position $values');
+    }
+
+    await wait(8);
+    await state();
     await until('$name: va avanti', () {
       if (view().error case final error?) fail('$name: $error');
       return position > const Duration(seconds: 4);
-    });
+    }, seconds: 10);
     await sub.cancel();
     expect(view().plan!.source.url, startsWith('file:'));
     expect(view().localFallback, isFalse);
