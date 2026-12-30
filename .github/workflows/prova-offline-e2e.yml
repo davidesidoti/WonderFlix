@@ -1,0 +1,87 @@
+name: Prova offline
+
+# Solo per il ramo usa e getta prova/offline-windows.
+on:
+  push:
+    branches: [prova/offline-windows]
+    paths: ['app/integration_test/**', 'app/lib/**', '.github/workflows/prova-offline-e2e.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  media:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends ffmpeg
+          mkdir media && cd media
+          printf '1\n00:00:01,000 --> 00:01:30,000\nSottotitolo nel file\n' > a.srt
+          printf '1\n00:00:01,000 --> 00:01:30,000\nSottotitolo esterno\n' > ext.srt
+          mk() { ffmpeg -v error -y -f lavfi -i "testsrc2=s=1280x720:r=24:d=$2" -f lavfi -i "sine=440:d=$2" -f lavfi -i "sine=880:d=$2" -i a.srt -map 0:v -map 1:a -map 2:a -map 3:s -c:v libx264 -preset veryfast -pix_fmt yuv420p -b:v $3 -minrate $3 -maxrate $3 -bufsize $3 -x264-params nal-hrd=cbr -c:a $4 -strict -2 -ac 6 -b:a $5 -c:s srt -metadata:s:a:0 language=ita -metadata:s:a:1 language=eng -metadata:s:s:0 language=ita $1.mkv; }
+          mk film 60 2M ac3 448k; mk ep 25 1M eac3 448k; mk dts 25 1M dca 1509k
+          ffmpeg -v error -y -f lavfi -i color=c=darkred:s=400x600 -frames:v 1 poster.jpg
+          ffmpeg -v error -y -f lavfi -i color=c=darkblue:s=1280x720 -frames:v 1 back.jpg
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with: { name: media, path: media, retention-days: 3 }
+
+  e2e:
+    needs: media
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: app
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: media, path: app/integration_test/server/media }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev libmpv-dev libsecret-1-dev libnotify-dev xvfb gnome-keyring dbus-x11 imagemagick libgl1-mesa-dri
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, flutter-version: 3.47.5, cache: true }
+      - uses: dtolnay/rust-toolchain@stable
+        if: runner.os == 'Windows'
+      - run: |
+          flutter pub get && flutter gen-l10n
+          mkdir -p integration_test/server/shots
+          # Il server finto non ha https.
+          sed -i "s/server.scheme != 'https'/!server.scheme.startsWith('http')/" lib/config/app_config.dart
+          echo '{"serverUrl":"http://127.0.0.1:18096","githubRepo":"hashdev512/wonderflix","discordAppId":"","supportUrl":"","accessRequestUrl":""}' > e2e.json
+          cat > fasi.sh <<'S'
+          r=0
+          for p in 1 2 3; do
+            echo "== fase $p"
+            PHASE=$p flutter test integration_test/offline_test.dart -d $1 --dart-define-from-file=e2e.json || r=1
+          done
+          exit $r
+          S
+      - if: runner.os == 'Windows'
+        run: |
+          export WONDERFLIX_PROFILE=e2e E2E_DIR="$(cygpath -m "$PWD/integration_test/server")"
+          mkdir -p "$RUNNER_TEMP/Niccolò d'Este #1 100%"
+          export LOCALAPPDATA="$(cygpath -w "$RUNNER_TEMP/Niccolò d'Este #1 100%")"
+          export PUB_CACHE="${PUB_CACHE:-$(cygpath -w "$USERPROFILE/AppData/Local/Pub/Cache")}"
+          bash fasi.sh windows
+      - if: runner.os == 'Linux'
+        env: { JAVA_HOME: '', LIBGL_ALWAYS_SOFTWARE: '1', WONDERFLIX_PROFILE: e2e, LC_ALL: C.UTF-8 }
+        run: |
+          export E2E_DIR="$PWD/integration_test/server" XDG_DATA_HOME="$RUNNER_TEMP/Niccolò d'Este #1 100%"
+          mkdir -p "$XDG_DATA_HOME"
+          xvfb-run -a -s '-screen 0 1440x900x24' dbus-run-session -- bash -c 'printf x | gnome-keyring-daemon --unlock --components=secrets >/dev/null; bash fasi.sh linux'
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ runner.os }}
+          path: |
+            app/integration_test/server/shots
+            app/integration_test/server/requests.log
+          retention-days: 3

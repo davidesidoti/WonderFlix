@@ -4,6 +4,7 @@ name: Prova Windows
 on:
   push:
     branches: [prova/offline-windows]
+    paths: ['app/lib/**', 'app/test/**', 'app/windows/**']
 
 permissions:
   contents: read
