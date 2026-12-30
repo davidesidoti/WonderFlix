@@ -53,4 +53,10 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(released, isEmpty);
   });
+
+  test('la decodifica hardware che non parte non ferma l\'apertura', () {
+    expect(stopsOpening('Failed to allocate AVHWDeviceContext.'), isFalse);
+    expect(stopsOpening('Failed to open /film.mkv.'), isTrue);
+    expect(stopsOpening('Failed to recognize file format.'), isTrue);
+  });
 }
