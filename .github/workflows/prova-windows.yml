@@ -1,0 +1,82 @@
+name: Prova Windows
+
+# Solo per il ramo usa e getta prova/offline-windows: non crea release né tag.
+on:
+  push:
+    branches: [prova/offline-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.5
+          cache: true
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: flutter test
+
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.47.5
+          cache: true
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Configurazione dai Secrets
+        shell: pwsh
+        env:
+          SERVER_URL: ${{ secrets.WONDERFLIX_SERVER_URL }}
+          DISCORD_APP_ID: ${{ secrets.WONDERFLIX_DISCORD_APP_ID }}
+          SUPPORT_URL: ${{ secrets.WONDERFLIX_SUPPORT_URL }}
+          ACCESS_REQUEST_URL: ${{ secrets.WONDERFLIX_ACCESS_REQUEST_URL }}
+        run: |
+          [ordered]@{
+            serverUrl        = $env:SERVER_URL
+            githubRepo       = $env:GITHUB_REPOSITORY
+            discordAppId     = "$env:DISCORD_APP_ID"
+            supportUrl       = "$env:SUPPORT_URL"
+            accessRequestUrl = "$env:ACCESS_REQUEST_URL"
+          } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM config/wonderflix.json
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: flutter build windows --release --dart-define-from-file=config/wonderflix.json
+      - name: Runtime di Visual C++ e avvio di prova
+        shell: pwsh
+        run: |
+          $release = 'build\windows\x64\runner\Release'
+          foreach ($dll in 'msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll') {
+            Copy-Item "$env:WINDIR\System32\$dll" $release
+          }
+          # Dati separati da quelli di WonderFlix installato.
+          Set-Content -Encoding ascii "$release\WonderFlix Prova.bat" @(
+            '@echo off', 'set WONDERFLIX_PROFILE=prova', 'start "" "%~dp0wonderflix.exe"')
+      - name: L'app resta aperta
+        shell: pwsh
+        env:
+          WONDERFLIX_PROFILE: ci
+        run: |
+          $app = Start-Process build\windows\x64\runner\Release\wonderflix.exe -PassThru
+          Start-Sleep 25
+          if ($app.HasExited) { Write-Error "uscita con codice $($app.ExitCode)"; exit 1 }
+          Stop-Process -Id $app.Id
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WonderFlix-Prova-Windows
+          path: app/build/windows/x64/runner/Release
+          retention-days: 7
