@@ -350,11 +350,11 @@ void main() {
       say('SERIE $name: $bad bloccati su $times');
     }
 
-    await series('disco-senza-rete', [episode(1), episode(2)], 25);
+    await series('disco-senza-rete', [episode(1), episode(2)], 70);
     await startServer();
     await until('di nuovo in rete', () => container().read(sessionControllerProvider) is SessionSignedIn);
-    await series('disco-in-rete', [episode(1), episode(2)], 25);
-    await series('server', [episode(3), film], 25);
+    await series('disco-in-rete', [episode(1), episode(2)], 70);
+    await series('server', [episode(3), film], 40);
     expect(stuck, 0);
-  }, skip: phase != '4', timeout: const Timeout(Duration(minutes: 12)));
+  }, skip: phase != '4', timeout: const Timeout(Duration(minutes: 20)));
 }

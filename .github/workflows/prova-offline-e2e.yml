@@ -37,7 +37,7 @@ jobs:
           - { os: ubuntu-24.04, sound: false }
           - { os: windows-latest, sound: false }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 55
     defaults:
       run:
         working-directory: app
