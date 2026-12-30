@@ -10,6 +10,7 @@ import '../../app/theme.dart';
 import '../../core/platform/host_platform.dart';
 import '../../l10n/gen/app_localizations.dart';
 import '../../ui/wf_buttons.dart';
+import '../offline/ui/offline_actions.dart';
 import '../update/update_controller.dart';
 import 'diagnostics.dart';
 
@@ -37,9 +38,11 @@ class SupportSection extends ConsumerWidget {
 
   Future<void> _removeFromMenu(BuildContext context, WidgetRef ref) async {
     final l = AppLocalizations.of(context);
+    final remove = ref.read(removeDesktopEntryProvider);
     String message;
     try {
-      await ref.read(removeDesktopEntryProvider)();
+      if (!await confirmDeleteAllForUninstall(context, ref)) return;
+      await remove();
       message = l.settingsRemovedFromMenu;
     } on Object catch (error, stack) {
       _log.warning('voce del menu non rimossa', error, stack);

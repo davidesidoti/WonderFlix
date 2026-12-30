@@ -423,6 +423,19 @@ void main() {
       await controller.deleteUser('u2');
       expect(store.entries.keys, ['u1/m1']);
     });
+
+    test('disinstallare toglie i titoli di tutti i profili', () async {
+      store.entries['u1/m1'] = testOfflineEntry(status: OfflineStatus.ready);
+      store.entries['u2/m2'] = testOfflineEntry(
+          userId: 'u2', itemId: 'm2', status: OfflineStatus.ready);
+      store.intact.addAll(['u1/m1', 'u2/m2']);
+      final controller = await start();
+      expect((await controller.summaryOfAll()).count, 2);
+      await controller.deleteAll();
+      expect(store.entries, isEmpty);
+      expect(store.deletedAll, isTrue);
+      expect((await controller.summaryOfAll()).count, 0);
+    });
   });
 
   group('revisione', () {

@@ -27,7 +27,7 @@ Choose your device:
 
 - **Updates:** WonderFlix updates itself automatically and shows a **Restart now** bar at the bottom when ready (never during a video).
 - **Quick Connect:** sign in from another device via *Settings → Account → Authorize a device*.
-- **Uninstall:** open *Windows Settings → Apps → Installed apps → WonderFlix → Uninstall*.
+- **Uninstall:** open *Windows Settings → Apps → Installed apps → WonderFlix → Uninstall*. Downloaded titles are deleted too.
 
 </details>
 
@@ -113,6 +113,6 @@ Open **WonderFlix** from your **Home Screen icon** *(not from a Safari tab)*, th
 - **Updates:** automatic when the AppImage is in a writable folder (avoid `/opt`).
 - **Staying signed in:** requires a keyring (KWallet or GNOME Keyring, usually preinstalled).
 - **FUSE error:** `libfuse2` is not required; if it fails to start with a FUSE error, run `APPIMAGE_EXTRACT_AND_RUN=1 ./WonderFlix-*.AppImage`.
-- **Uninstall:** inside WonderFlix open *Settings → Remove from the menu*, then delete the `.AppImage` file.
+- **Uninstall:** inside WonderFlix open *Settings → Remove from the menu* (this also deletes downloaded titles), then delete the `.AppImage` file.
 
 </details>

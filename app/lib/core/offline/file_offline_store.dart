@@ -162,6 +162,12 @@ class FileOfflineStore implements OfflineStore {
     await _remove(_userDirectory(userId));
   }
 
+  @override
+  Future<void> deleteAll() async {
+    await Future.wait(_writes.values.toList());
+    await _remove(root);
+  }
+
   Future<void> _remove(Directory directory) async {
     if (await directory.exists()) await directory.delete(recursive: true);
   }

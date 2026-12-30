@@ -409,12 +409,20 @@ class OfflineController extends Notifier<OfflineState> {
   Future<({int count, int bytes})> summary(String userId) async {
     unawaited(_load());
     await _read.future;
-    final entries = _of(userId);
-    return (
-      count: entries.length,
-      bytes: entries.fold(0, (sum, entry) => sum + entry.receivedBytes),
-    );
+    return _total(_of(userId));
   }
+
+  /// Come [summary], di tutti i profili: si dice prima di disinstallare.
+  Future<({int count, int bytes})> summaryOfAll() async {
+    unawaited(_load());
+    await _read.future;
+    return _total(_entries.values);
+  }
+
+  static ({int count, int bytes}) _total(Iterable<OfflineEntry> entries) => (
+        count: entries.length,
+        bytes: entries.fold(0, (sum, entry) => sum + entry.receivedBytes),
+      );
 
   Iterable<OfflineEntry> _of(String userId) {
     final key = jellyfinIdKey(userId);
@@ -593,6 +601,14 @@ class OfflineController extends Notifier<OfflineState> {
     }
     // Anche le cartelle che non si leggono.
     await _services?.store.deleteUser(userId);
+  }
+
+  /// Toglie tutto, di ogni profilo: si disinstalla l'app.
+  Future<void> deleteAll() async {
+    await _load();
+    await deleteEntries(_entries.values);
+    // Anche le cartelle che non si leggono.
+    await _services?.store.deleteAll();
   }
 
   Future<void> _delete(OfflineEntry entry) {

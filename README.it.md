@@ -27,7 +27,7 @@ Scegli il tuo dispositivo:
 
 - **Aggiornamenti:** WonderFlix si aggiorna da solo e mostra in basso la barra con **Riavvia ora** quando ce n'è uno pronto (mai durante un video).
 - **Quick Connect:** autorizza l'accesso da un altro dispositivo in *Impostazioni → Account → Autorizza un dispositivo*.
-- **Disinstallazione:** apri *Impostazioni di Windows → App → App installate → WonderFlix → Disinstalla*.
+- **Disinstallazione:** apri *Impostazioni di Windows → App → App installate → WonderFlix → Disinstalla*. Si cancellano anche i titoli scaricati.
 
 </details>
 
@@ -113,6 +113,6 @@ Apri **WonderFlix** dall'**icona nella schermata Home** *(non da una scheda di S
 - **Aggiornamenti:** automatici se l'AppImage è in una cartella scrivibile (evita `/opt`).
 - **Salvataggio accesso:** serve un portachiavi (KWallet o GNOME Keyring, di solito già presenti).
 - **Errore di FUSE:** non serve `libfuse2`; se non parte per un errore di FUSE, avvialo con `APPIMAGE_EXTRACT_AND_RUN=1 ./WonderFlix-*.AppImage`.
-- **Disinstallazione:** dentro WonderFlix apri *Impostazioni → Rimuovi dal menu*, poi cancella il file `.AppImage`.
+- **Disinstallazione:** dentro WonderFlix apri *Impostazioni → Rimuovi dal menu* (si cancellano anche i titoli scaricati), poi cancella il file `.AppImage`.
 
 </details>
